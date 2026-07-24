@@ -6,6 +6,7 @@ import "js/VisibleQuotaConfig.js" as VQ
 import "js/ProfileRefresh.js" as ProfileRefresh
 import "js/ProfileRegistry.js" as Registry
 import "js/QuotaResetEvents.js" as QuotaReset
+import "js/TokenRefresh.js" as TokenRefresh
 import "js/TestCelebrationRequests.js" as TestCelebrationRequests
 
 Item {
@@ -102,6 +103,12 @@ Item {
 
     readonly property string resetLogScript: {
         var u = Qt.resolvedUrl("../scripts/log-reset.sh").toString()
+        if (u.indexOf("file://") === 0) return u.substring(7)
+        return u
+    }
+
+    readonly property string refreshTokenScript: {
+        var u = Qt.resolvedUrl("../scripts/refresh-token.py").toString()
         if (u.indexOf("file://") === 0) return u.substring(7)
         return u
     }
@@ -810,6 +817,20 @@ Item {
         console.log("Claude Usage: startProfileRefresh", snapshot.id, snapshot.provider,
                     "manual=", !!manual, "gen=", generation)
 
+        // I007 token-refresh pre-step: a manual refresh of a whitelisted
+        // provider refreshes an expired OAuth token at its source first,
+        // exactly like the owning client. Advisory — the normal transaction
+        // always runs afterwards; background polls never take this path.
+        if (manual && TokenRefresh.supportsProvider(snapshot.provider)
+                && snapshot.credPath) {
+            if (startTokenRefresh(snapshot, generation))
+                return true
+            // Could not launch the script; fall through to the plain transaction.
+        }
+        return runRefreshTransaction(snapshot, generation, manual)
+    }
+
+    function runRefreshTransaction(snapshot, generation, manual) {
         return ProfileRefresh.run({
             profile: snapshot,
             generation: generation,
@@ -826,6 +847,62 @@ Item {
             recordExchange: recordRefreshExchange,
             now: function() { return Date.now() }
         }, applyRefreshTransition)
+    }
+
+    /**
+     * I007: launch refresh-token.py for a whitelisted profile; the usage
+     * transaction starts when the script settles (tokenRefresher onNewData).
+     * Marks the row loading up-front (mirrors the transaction's started
+     * transition) so no parallel refresh starts while the script runs.
+     */
+    function startTokenRefresh(snapshot, generation) {
+        var cmd = TokenRefresh.buildCommand(refreshTokenScript, snapshot.credPath, homeDir)
+        if (!cmd) return false
+        var tagged = ": " + shellQuote("cu-tokenrefresh=" + String(snapshot.id)) + "; " + cmd
+        var map = {}
+        var prev = tokenRefresher._pendingBySource
+        if (prev) {
+            for (var k in prev) {
+                if (prev.hasOwnProperty(k)) map[k] = prev[k]
+            }
+        }
+        map[tagged] = { profileId: snapshot.id, generation: generation, snapshot: snapshot }
+        tokenRefresher._pendingBySource = map
+        console.log("Claude Usage: token refresh start", snapshot.id, "gen=", generation)
+        try {
+            // Mirror the transaction's started transition so the row shows loading.
+            applyRefreshTransition({
+                type: "started",
+                profileId: snapshot.id,
+                generation: generation,
+                patch: { loading: true, error: "", credLoadManual: true,
+                         authSuspended: false, autoRefreshHoldUntilMs: 0 }
+            })
+            tokenRefresher.connectSource(tagged)
+        } catch (e) {
+            console.log("Claude Usage: token refresh launch failed", e)
+            // Roll back pending + busy state; caller falls back to the plain transaction.
+            var rollback = {}
+            var cur = tokenRefresher._pendingBySource || {}
+            for (var rk in cur) {
+                if (cur.hasOwnProperty(rk) && rk !== tagged)
+                    rollback[rk] = cur[rk]
+            }
+            tokenRefresher._pendingBySource = rollback
+            clearRowLoading(snapshot.id, generation)
+            return false
+        }
+        return true
+    }
+
+    /** Undo the synthetic started patch when the pre-step cannot continue. */
+    function clearRowLoading(profileId, generation) {
+        applyRefreshTransition({
+            type: "credentials",
+            profileId: profileId,
+            generation: generation,
+            patch: { loading: false, credLoadManual: false }
+        })
     }
 
     /**
@@ -1320,6 +1397,66 @@ Item {
             disconnectSource(sourceName)
             if (exitCode && exitCode !== 0)
                 console.log("Claude Usage: reset log exit=", exitCode, "stderr=", stderr)
+        }
+    }
+
+    // I007: refresh-token.py runner. One-shot per manual refresh of a
+    // whitelisted provider; the usage transaction follows on settle.
+    Plasma5Support.DataSource {
+        id: tokenRefresher
+        engine: "executable"
+        connectedSources: []
+        // sourceName → { profileId, generation, snapshot }
+        property var _pendingBySource: ({})
+
+        onNewData: function(sourceName, data) {
+            var stdout = data["stdout"] || ""
+            var stderr = data["stderr"] || ""
+            var exitCode = data["exit code"] !== undefined ? data["exit code"] : data["exitCode"]
+            disconnectSource(sourceName)
+
+            var map = tokenRefresher._pendingBySource || {}
+            var pending = map[sourceName] || null
+            var nextMap = {}
+            for (var k in map) {
+                if (map.hasOwnProperty(k) && k !== sourceName)
+                    nextMap[k] = map[k]
+            }
+            tokenRefresher._pendingBySource = nextMap
+
+            var status = ""
+            try {
+                var parsed = JSON.parse(stdout)
+                status = parsed && parsed.status ? String(parsed.status) : ""
+            } catch (e) { status = "" }
+            console.log("Claude Usage: token refresh settled",
+                        pending ? pending.profileId : "?",
+                        "status=", status || ("exit " + exitCode))
+            if (!status && (exitCode !== 0 || stderr))
+                console.log("Claude Usage: token refresh raw exit=", exitCode,
+                            "stderr=", stderr.substring(0, 300))
+            if (exitCode === 2)
+                console.log("Claude Usage: token refresh permanent failure — re-login required")
+
+            if (!pending) {
+                kickRefreshQueue()
+                return
+            }
+            try {
+                var accepted = runRefreshTransaction(pending.snapshot,
+                                                     pending.generation, true)
+                if (!accepted) {
+                    // Credential port at capacity: unstick the row and requeue.
+                    console.log("Claude Usage: token refresh follow-up deferred (cred port busy)")
+                    clearRowLoading(pending.profileId, pending.generation)
+                    queueProfileRefresh(pending.profileId, true)
+                }
+            } catch (e) {
+                console.log("Claude Usage: token refresh follow-up error", e)
+                clearRowLoading(pending.profileId, pending.generation)
+                queueProfileRefresh(pending.profileId, true)
+            }
+            kickRefreshQueue()
         }
     }
 

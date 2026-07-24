@@ -42,6 +42,24 @@ ls ~/.cache/plasma-claude-usage/responses/$(date +%Y/%m/%d)/
 jq . ~/.cache/plasma-claude-usage/latest/*-wham-usage.json | head
 ```
 
+## OAuth token refresh (I007)
+
+When a whitelisted provider's OAuth token is expired and the user **manually clicks
+refresh**, the widget refreshes the token at its credential source, exactly like the
+owning client. Whitelist: `contents/ui/js/TokenRefresh.js` (`grok` only for now).
+
+- `contents/scripts/refresh-token.py` replicates the grok-build client protocol
+  (`~/src/refs/grok-build`): `auth.json.lock` flock + PID:EPOCH holder info + inode
+  checks → sibling adoption under lock → OIDC discovery → form POST (grant_type,
+  client_id, principal_type/id when present) → in-place entry edit (identity fields
+  preserved; old refresh_token kept when the IdP doesn't rotate) → 0600 tmp+fsync+rename.
+  Post-exchange lock revalidation covers suspend; `--dry-run` never consumes the RT.
+- Controller: `startTokenRefresh` pre-step in `startProfileRefresh` (manual only,
+  never background polls); the usage transaction always follows on settle.
+  `timeout 150` backstop; permanent failure (`invalid_grant`) = re-login required.
+- Tests: `tests/test-refresh-token.sh` (mock IdP in `tests/helpers/mock_oidc_idp.py`),
+  `tests/test-token-refresh-wiring.mjs`. Verified live against `~/.grok-2` (2026-07-24).
+
 ## Quota reset celebration + log (I006)
 
 When successive polls show a window rolled to a new period (`resetAtMs` jumped and/or usage collapsed):
