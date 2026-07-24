@@ -448,8 +448,41 @@ function win(id, usage, resetAtMs, periodMs, label) {
     ])
     assert.equal(snaps.length, 1)
     assert.deepEqual(snaps[0], {
-        id: "x", label: "X", usagePercent: 2, resetAtMs: 3, periodMs: 4, role: "extra"
+        id: "x", label: "X", usagePercent: 2, resetAtMs: 3, periodMs: 4, role: "extra",
+        resetAtSource: "", reportedResetAtMs: 0
     })
 }
 
+// --- I008: history-estimated resetAt never constitutes reset evidence -------
+{
+    // Provider value replaced by a history estimate → jump signal must NOT fire.
+    const prev = [{ id: "session", usagePercent: 40, resetAtMs: NOW + MS_5H,
+                    periodMs: MS_5H, resetAtSource: "provider" }]
+    const next = [{ id: "session", usagePercent: 41, resetAtMs: NOW + 2 * 60 * 60 * 1000,
+                    periodMs: MS_5H, resetAtSource: "history" }]
+    let r = QR.detectResets({ prevWindows: prev, nextWindows: next, nowMs: NOW })
+    assert.equal(r.events.length, 0, "history next resetAt must not fire the jump signal")
+
+    // History estimate replaced by a real provider value → also no jump signal.
+    const r2 = QR.detectResets({
+        prevWindows: [{ id: "session", usagePercent: 40, resetAtMs: NOW + 2 * 60 * 60 * 1000,
+                        periodMs: MS_5H, resetAtSource: "history" }],
+        nextWindows: [{ id: "session", usagePercent: 41, resetAtMs: NOW + MS_5H,
+                        periodMs: MS_5H, resetAtSource: "provider" }],
+        nowMs: NOW
+    })
+    assert.equal(r2.events.length, 0, "history prev resetAt must not fire the jump signal")
+
+    // Genuine collapse with an estimated next resetAt still detects (usage signal).
+    const r3 = QR.detectResets({
+        prevWindows: [{ id: "session", usagePercent: 80, resetAtMs: NOW + 2 * 60 * 60 * 1000,
+                        periodMs: MS_5H, resetAtSource: "history" }],
+        nextWindows: [{ id: "session", usagePercent: 2, resetAtMs: NOW + 4 * 60 * 60 * 1000,
+                        periodMs: MS_5H, resetAtSource: "history" }],
+        nowMs: NOW
+    })
+    assert.equal(r3.events.length, 1, "usage collapse still detects with estimated etas")
+}
+
 console.log("All quota-reset-events tests passed.")
+

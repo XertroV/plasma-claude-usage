@@ -42,6 +42,37 @@ ls ~/.cache/plasma-claude-usage/responses/$(date +%Y/%m/%d)/
 jq . ~/.cache/plasma-claude-usage/latest/*-wham-usage.json | head
 ```
 
+## Quota window monitoring + reset-history expiry estimates (I008)
+
+Every accepted poll feeds `ResetObservations.js` tracking (controller-owned
+`observationState`): a per-window ring of the last 8 observations (`usage`,
+`reportedResetAtMs`, `shownEtaMs`, `etaSource`). Material changes (≥1pp drift
+from the last *logged* record, ETA move >60s jitter, or 60m heartbeat) append
+a batched record via `log-reset.sh` to
+`resets/observations/<provider>-<profile>.jsonl` (+ `last-*.json` snapshot).
+
+- **Expiry estimates**: `estimateExpiryMs` derives approximate window expiry
+  from recorded resets (`newResetAtMs − period`, else observedAt, rolled
+  forward by whole periods when stale → confidence `rolled`).
+  `applyExpiryFallback` fills a missing provider reset time with the estimate
+  (kimi's 5h window may omit `reset_at`), tagging `resetAtSource`:
+  `provider` always wins over `history`.
+- **Misprediction audit**: every reset envelope gains `prediction` (the ETA we
+  last showed, its source, when, remaining-then, and `errorMs` — negative =
+  reset came early), `historyEstimateMs`, and the `recentObservations` ring,
+  so "we thought it would reset in X hours but it reset early" is
+  investigable per event.
+- History bootstrap: `resetHistoryReader` loads `resets/latest/*.json` once
+  HOME is resolved; in-memory history updates on every detected reset even
+  when the log toggle is off. **Dependency**: `resets/latest/*.json` is only
+  written when `logQuotaResets` is on — with logging off, estimates work from
+  in-session observations but do not survive a plasmashell restart.
+- Drift-triggered observation writes have a 5m per-window cooldown so usage
+  flapping across the logged value cannot spawn a shell write per poll;
+  60m heartbeats are exempt.
+- Tests: `tests/test-reset-observations.mjs` (pure),
+  `tests/test-reset-observations-wiring.mjs` (controller seams).
+
 ## OAuth token refresh (I007)
 
 When a whitelisted provider's OAuth token is expired and the user **manually clicks

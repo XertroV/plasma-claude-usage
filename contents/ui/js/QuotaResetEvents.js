@@ -111,7 +111,9 @@ function snapshotWindows(windows) {
             usagePercent: Number(w.usagePercent) || 0,
             resetAtMs: Number(w.resetAtMs) || 0,
             periodMs: Number(w.periodMs) || 0,
-            role: w.role || ""
+            role: w.role || "",
+            resetAtSource: w.resetAtSource || "",
+            reportedResetAtMs: Number(w.reportedResetAtMs) || 0
         })
     }
     return out
@@ -259,7 +261,12 @@ function isWindowReset(prev, next, opts) {
 
     // Strongest signal: reset timestamp advanced by a period-scale jump.
     // Does not require a usage drop (second poll may already show ~0%).
-    if (prevReset > 0 && nextReset > 0 && jump >= needJump)
+    // Only counts when BOTH resetAt values are provider-sourced — a
+    // history-estimated value is our own guess and must not constitute
+    // reset evidence (would false-fire when the estimate replaces a
+    // provider value or vice versa).
+    if (prev.resetAtSource !== "history" && next.resetAtSource !== "history"
+            && prevReset > 0 && nextReset > 0 && jump >= needJump)
         return true
 
     // First time we learn a resetAt after usage collapsed (e.g. provider
@@ -343,6 +350,7 @@ function detectResets(input) {
             kind: kind,
             unexpected: kind !== "natural",
             expectedResetAtMs: expectedMs,
+            expectedResetSource: pw.resetAtSource || (expectedMs > 0 ? "provider" : "none"),
             previousUsagePercent: Number(pw.usagePercent) || 0,
             newUsagePercent: Number(nw.usagePercent) || 0,
             previousResetAtMs: expectedMs,
@@ -389,6 +397,7 @@ function buildLogEnvelope(event) {
         unexpected: !!event.unexpected,
         expectedResetAt: isoOrNull(event.expectedResetAtMs),
         expectedResetAtMs: Number(event.expectedResetAtMs) || 0,
+        expectedResetSource: event.expectedResetSource || "",
         deltaMs: event.deltaMs === null || event.deltaMs === undefined
             ? null : Number(event.deltaMs),
         previousUsagePercent: Number(event.previousUsagePercent) || 0,
@@ -528,4 +537,47 @@ function buildLogCommand(settings, envelope, pathTimeMs) {
         + " " + shellQuote(paths.latest)
         + " " + shellQuote(paths.jsonl)
         + " -"
+}
+
+/**
+ * Observation trail paths: a per-profile last-poll snapshot plus the
+ * append-only observations JSONL. Kept flat under resets/observations/ —
+ * volume is bounded by the material-change filter, not date sharding.
+ */
+function buildObservationPaths(settings, provider, profileId) {
+    var root = cacheRoot(settings).replace(/\/+$/, "")
+    var base = slug(provider || "unknown") + "-" + slug(profileId || "profile")
+    return {
+        snapshot: root + "/resets/observations/last-" + base + ".json",
+        jsonl: root + "/resets/observations/" + base + ".jsonl"
+    }
+}
+
+/**
+ * One-shot shell command for a batched observation record (same log-reset.sh
+ * transport as reset envelopes; no per-window latest mirror).
+ */
+function buildObservationLogCommand(settings, provider, profileId, payloadObject) {
+    if (!settings || !settings.logScript || !payloadObject)
+        return ""
+    var paths = buildObservationPaths(settings, provider, profileId)
+    var payload = ""
+    try {
+        payload = JSON.stringify(payloadObject)
+    } catch (e) {
+        return ""
+    }
+    return "umask 077; printf %s " + shellQuote(payload)
+        + " | bash " + shellQuote(settings.logScript)
+        + " " + shellQuote(paths.snapshot)
+        + " - "
+        + " " + shellQuote(paths.jsonl)
+        + " -"
+}
+
+/** Fixed-form command to read every resets/latest/*.json (history bootstrap). */
+function buildHistoryReadCommand(settings) {
+    var root = cacheRoot(settings).replace(/\/+$/, "")
+    return "for f in " + shellQuote(root + "/resets/latest/") + "*.json;"
+        + " do [ -f \"$f\" ] || continue; cat \"$f\"; echo; done; true"
 }

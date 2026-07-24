@@ -6,6 +6,7 @@ import "js/VisibleQuotaConfig.js" as VQ
 import "js/ProfileRefresh.js" as ProfileRefresh
 import "js/ProfileRegistry.js" as Registry
 import "js/QuotaResetEvents.js" as QuotaReset
+import "js/ResetObservations.js" as ResetObs
 import "js/TokenRefresh.js" as TokenRefresh
 import "js/TestCelebrationRequests.js" as TestCelebrationRequests
 
@@ -38,6 +39,10 @@ Item {
     // Ids of cards currently rendered by the mounted CardsView; test
     // celebrations pick randomly from these so the animation is always visible.
     property var testCelebrationVisibleIds: []
+    // I008: per-window observation rings (obs-key -> {ring,last,lastLoggedT})
+    // and reset history (obs-key -> latest reset envelope) for expiry estimates.
+    property var observationState: ({})
+    property var resetHistoryByKey: ({})
 
     // Config-impact coalescing (moved from main.qml in T005): accumulate kcfg keys
     // then classify via ProfileRegistry.configurationChanged (rediscover > membership > soft).
@@ -157,6 +162,107 @@ Item {
     }
 
     /**
+     * I008: record every accepted poll's window state (ring per window) and
+     * append a batched observation record on material change. Runs whether or
+     * not a reset fired — this is the monitoring trail for mispredictions.
+     */
+    function trackWindowObservations(profile, windows) {
+        if (!profile || !windows || !windows.length) return
+        var provider = QuotaReset.effectiveProvider(profile)
+        var now = Date.now()
+        var changed = []
+        for (var i = 0; i < windows.length; i++) {
+            var w = windows[i]
+            if (!w || !w.id) continue
+            var key = ResetObs.observationKey(provider, profile.id, w.id)
+            var r = ResetObs.trackObservation(observationState, key, w, now)
+            observationState = r.state
+            if (r.material)
+                changed.push(ResetObs.buildObservationRecord(profile, w.id, r.record, now))
+        }
+        if (!changed.length) return
+        var settings = {
+            configuredRoot: String(cfgValue("responseCachePath", "") || ""),
+            homeDir: homeDir || "",
+            logScript: resetLogScript
+        }
+        var payload = {
+            type: "quota-observations",
+            observedAtMs: now,
+            provider: provider,
+            profileId: profile.id,
+            displayName: QuotaReset.displayNameOf(profile),
+            windows: changed
+        }
+        var cmd = QuotaReset.buildObservationLogCommand(settings, provider, profile.id, payload)
+        if (!cmd) return
+        // B006: uniqueness tag is a quoted shell no-op; payload fully quoted.
+        var tag = "OBS_LOG=" + String(profile.id) + ":" + String(now)
+        try {
+            resetLogWriter.connectSource(": " + shellQuote(tag) + "; " + cmd)
+        } catch (e) {
+            console.log("Claude Usage: observation log connect failed", e)
+        }
+    }
+
+    /**
+     * I008: enrich reset envelopes with the prediction audit block (what ETA
+     * we showed, its source, how wrong it was) and the observation ring, then
+     * fold the fresh reset into in-memory history for future estimates.
+     */
+    function enrichResetEnvelopes(profile, envelopes) {
+        if (!envelopes || !envelopes.length) return
+        var provider = QuotaReset.effectiveProvider(profile)
+        var now = Date.now()
+        var hist = resetHistoryByKey
+        for (var i = 0; i < envelopes.length; i++) {
+            var env = envelopes[i]
+            var key = ResetObs.observationKey(env.provider || provider,
+                                              env.profileId, env.windowId)
+            ResetObs.enrichEnvelope(env, observationState[key], hist, now)
+            hist[key] = env
+        }
+        resetHistoryByKey = hist
+    }
+
+    /** I008: bootstrap reset history from resets/latest/*.json (post-restart). */
+    function loadResetHistory() {
+        if (!homeReady) return
+        var settings = {
+            configuredRoot: String(cfgValue("responseCachePath", "") || ""),
+            homeDir: homeDir || ""
+        }
+        try {
+            resetHistoryReader.connectSource(QuotaReset.buildHistoryReadCommand(settings))
+        } catch (e) {
+            console.log("Claude Usage: reset history read connect failed", e)
+        }
+    }
+
+    function consumeResetHistory(raw) {
+        var lines = String(raw || "").split("\n")
+        var hist = resetHistoryByKey
+        var loaded = 0
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i]
+            if (!line || !line.trim()) continue
+            try {
+                var env = JSON.parse(line)
+                if (!env || !env.windowId) continue
+                var key = ResetObs.observationKey(env.provider, env.profileId, env.windowId)
+                // Keep the freshest record per window.
+                var cur = hist[key]
+                if (!cur || (Number(env.observedAtMs) || 0) >= (Number(cur.observedAtMs) || 0))
+                    hist[key] = env
+                loaded++
+            } catch (e) { /* skip malformed line */ }
+        }
+        resetHistoryByKey = hist
+        if (loaded > 0)
+            console.log("Claude Usage: reset history loaded, records=", loaded)
+    }
+
+    /**
      * After an accepted usageResult: detect window resets, celebrate, log.
      * Batches multi-window resets into one notification; logs one file per window.
      */
@@ -164,6 +270,9 @@ Item {
         if (!profileId) return
         var profile = findProfileById(profileId)
         if (!profile) return
+
+        // I008: monitor every accepted poll, reset or not.
+        trackWindowObservations(profile, nextWindows)
 
         var result = QuotaReset.detectResets({
             prevWindows: prevWindows,
@@ -189,6 +298,10 @@ Item {
             console.log("Claude Usage: session reset notification suppressed (usage < 50%)",
                 profileId)
 
+        // I008: prediction audit block + in-memory history update happen
+        // regardless of the log toggle (history drives expiry estimates).
+        if (result.envelopes && result.envelopes.length)
+            enrichResetEnvelopes(profile, result.envelopes)
         if (cfgTruthy("logQuotaResets", true) && result.envelopes)
             logQuotaResetEnvelopes(result.envelopes)
     }
@@ -1107,6 +1220,12 @@ Item {
                     successPatch.lastFetchMs = Date.now()
                 // I006: snapshot prior windows before registry replaces them
                 var prevWinsSuccess = snapshotProfileWindows(transition.profileId)
+                // I008: fill missing provider reset times from reset-history
+                // estimates (kimi 5h may omit reset_at); provider values win.
+                if (transition.usageResult.windows)
+                    transition.usageResult.windows = ResetObs.applyExpiryFallback(
+                        transition.usageResult.windows, resetHistoryByKey,
+                        QuotaReset.effectiveProvider(p), p.id, Date.now())
                 var usageAccepted = applyRegistryResult(Registry.transition({
                     state: { profiles: profiles },
                     event: {
@@ -1231,8 +1350,13 @@ Item {
         if (gen === undefined || gen === null)
             gen = 0
 
-        // I006: snapshot prior windows before registry replaces them
+        // I008: snapshot prior windows before registry replaces them
         var prevWinsApply = QuotaReset.snapshotWindows(p.windows)
+        // I008: fill missing provider reset times from reset-history estimates
+        // (kimi's 5h window may omit reset_at); provider values always win.
+        result.windows = ResetObs.applyExpiryFallback(
+            result.windows, resetHistoryByKey,
+            QuotaReset.effectiveProvider(p), p.id, Date.now())
         var accepted = applyRegistryResult(Registry.transition({
             state: { profiles: profiles },
             event: {
@@ -1364,6 +1488,8 @@ Item {
                 controller.homeDir = stdout
                 controller.homeReady = true
                 console.log("Claude Usage: homeDir=", controller.homeDir)
+                // I008: reset history drives expiry estimates (kimi 5h)
+                controller.loadResetHistory()
                 // Resume any queued credential loads waiting on HOME
                 controller.kickRefreshQueue()
             } else {
@@ -1404,6 +1530,19 @@ Item {
             disconnectSource(sourceName)
             if (exitCode && exitCode !== 0)
                 console.log("Claude Usage: reset log exit=", exitCode, "stderr=", stderr)
+        }
+    }
+
+    // I008: one-shot bootstrap read of resets/latest/*.json for expiry estimates
+    Plasma5Support.DataSource {
+        id: resetHistoryReader
+        engine: "executable"
+        connectedSources: []
+        onNewData: function(sourceName, data) {
+            var stdout = data["stdout"] || ""
+            disconnectSource(sourceName)
+            if (String(stdout).trim() !== "")
+                controller.consumeResetHistory(String(stdout))
         }
     }
 
