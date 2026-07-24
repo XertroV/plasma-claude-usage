@@ -320,6 +320,117 @@ function win(id, usage, resetAtMs, periodMs, label) {
     assert.ok(cmd.indexOf("bash '/opt/log-reset.sh'") >= 0)
 }
 
+// --- 5h reset below 50% usage: event + log still fire, notification gated ----
+{
+    const prev = [win("5h", 34, EXPECTED, MS_5H, "5h")]
+    const next = [win("5h", 0, EXPECTED + MS_5H, MS_5H, "5h")]
+    const r = QR.detectResets({
+        prevWindows: prev,
+        nextWindows: next,
+        profile: { id: "c", provider: "claude", displayName: "Claude" },
+        nowMs: NOW,
+        graceMs: 5 * 60 * 1000
+    })
+    assert.equal(r.events.length, 1)
+    assert.equal(r.notification, null)
+    assert.equal(r.notificationSuppressed, 1)
+    assert.equal(r.envelopes.length, 1)
+}
+
+// --- 5h reset at exactly 50% usage: notification fires (>= threshold) --------
+{
+    const prev = [win("5h", 50, EXPECTED, MS_5H, "5h")]
+    const next = [win("5h", 0, EXPECTED + MS_5H, MS_5H, "5h")]
+    const r = QR.detectResets({
+        prevWindows: prev,
+        nextWindows: next,
+        profile: { id: "c", provider: "claude", displayName: "Claude" },
+        nowMs: NOW,
+        graceMs: 5 * 60 * 1000
+    })
+    assert.ok(r.notification)
+    assert.equal(r.notificationSuppressed, 0)
+}
+
+// --- weekly reset below 50% usage: gate does not apply to non-session windows
+{
+    const prev = [win("weekly", 12, EXPECTED, MS_7D, "7d")]
+    const next = [win("weekly", 0, EXPECTED + MS_7D, MS_7D, "7d")]
+    const r = QR.detectResets({
+        prevWindows: prev,
+        nextWindows: next,
+        profile: { id: "codex", provider: "codex", displayName: "Codex" },
+        nowMs: NOW,
+        graceMs: 5 * 60 * 1000
+    })
+    assert.equal(r.events.length, 1)
+    assert.ok(r.notification)
+    assert.equal(r.notificationSuppressed, 0)
+}
+
+// --- mixed batch: low-usage 5h dropped from copy, weekly still notified ------
+{
+    const prev = [win("5h", 20, EXPECTED, MS_5H, "5h"),
+                  win("weekly", 80, EXPECTED, MS_7D, "7d")]
+    const next = [win("5h", 0, EXPECTED + MS_5H, MS_5H, "5h"),
+                  win("weekly", 0, EXPECTED + MS_7D, MS_7D, "7d")]
+    const r = QR.detectResets({
+        prevWindows: prev,
+        nextWindows: next,
+        profile: { id: "c", provider: "claude", displayName: "Claude" },
+        nowMs: NOW,
+        graceMs: 5 * 60 * 1000
+    })
+    assert.equal(r.events.length, 2)
+    assert.equal(r.envelopes.length, 2)
+    assert.equal(r.notificationSuppressed, 1)
+    assert.ok(r.notification)
+    assert.match(r.notification.text, /7d/)
+    assert.ok(!/5h reset/.test(r.notification.text))
+}
+
+// --- gate override: custom threshold + disabled gate -------------------------
+{
+    const prev = [win("5h", 60, EXPECTED, MS_5H, "5h")]
+    const next = [win("5h", 0, EXPECTED + MS_5H, MS_5H, "5h")]
+    const base = {
+        prevWindows: prev,
+        nextWindows: next,
+        profile: { id: "c", provider: "claude", displayName: "Claude" },
+        nowMs: NOW,
+        graceMs: 5 * 60 * 1000
+    }
+    const strict = QR.detectResets(
+        Object.assign({ sessionNotifyMinUsagePercent: 90 }, base))
+    assert.equal(strict.notification, null)
+    assert.equal(strict.notificationSuppressed, 1)
+
+    const off = QR.detectResets(
+        Object.assign({ sessionNotifyMinUsagePercent: 0 }, base))
+    assert.ok(off.notification)
+    assert.equal(off.notificationSuppressed, 0)
+}
+
+// --- session detection falls back to id prefix when periodMs unknown ---------
+{
+    // win() coerces periodMs 0 → MS_5H, so build zero-period windows inline.
+    const zeroPeriod = (usage, resetAtMs) => ({
+        id: "5h", label: "5h", usagePercent: usage,
+        resetAtMs, periodMs: 0, role: "primary"
+    })
+    const r = QR.detectResets({
+        prevWindows: [zeroPeriod(10, EXPECTED)],
+        nextWindows: [zeroPeriod(0, EXPECTED + MS_5H)],
+        profile: { id: "c", provider: "claude", displayName: "Claude" },
+        nowMs: NOW,
+        graceMs: 5 * 60 * 1000,
+        minResetJumpMs: 60000
+    })
+    assert.equal(r.events.length, 1)
+    assert.equal(r.notification, null)
+    assert.equal(r.notificationSuppressed, 1)
+}
+
 // --- classifyKind unit -------------------------------------------------------
 {
     assert.equal(QR.classifyKind({ resetAtMs: NOW }, NOW, 60000), "natural")

@@ -47,6 +47,9 @@ jq . ~/.cache/plasma-claude-usage/latest/*-wham-usage.json | head
 When successive polls show a window rolled to a new period (`resetAtMs` jumped and/or usage collapsed):
 
 1. Desktop notification (toggle `notifyOnQuotaReset`, default on) — batched per profile.
+   ~5h session windows only notify when the period was ≥50% used
+   (`sessionNotifyMinUsagePercent` in `QuotaResetEvents.js`); weekly/longer windows
+   always notify. Card celebration + reset log still fire for every detected reset.
 2. Matching account card plays a short bounce/glow/emoji celebration (`celebrateGeneration` pulse; always on, local-only).
 3. Structured log under the same cache root (toggle `logQuotaResets`, default on):
 

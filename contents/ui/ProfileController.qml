@@ -175,6 +175,9 @@ Item {
 
         if (cfgTruthy("notifyOnQuotaReset", true) && result.notification)
             sendQuotaResetNotification(result.notification.title, result.notification.text)
+        else if (result.notificationSuppressed > 0)
+            console.log("Claude Usage: session reset notification suppressed (usage < 50%)",
+                profileId)
 
         if (cfgTruthy("logQuotaResets", true) && result.envelopes)
             logQuotaResetEnvelopes(result.envelopes)

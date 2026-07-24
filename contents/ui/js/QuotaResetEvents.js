@@ -156,8 +156,50 @@ function mergeOptions(options) {
         minPeriodJumpFraction: o.minPeriodJumpFraction !== undefined
             ? Number(o.minPeriodJumpFraction) : 0.25,
         minUsageDropPercent: o.minUsageDropPercent !== undefined
-            ? Number(o.minUsageDropPercent) : 5
+            ? Number(o.minUsageDropPercent) : 5,
+        // Desktop notifications for ~5h session windows only fire when the
+        // period was meaningfully used. A barely-used window rolling over is
+        // noise; the card celebration + log still fire for every reset.
+        sessionNotifyMinUsagePercent: o.sessionNotifyMinUsagePercent !== undefined
+            ? Number(o.sessionNotifyMinUsagePercent) : 50
     }
+}
+
+var SESSION_WINDOW_MS = 5 * 60 * 60 * 1000
+
+/**
+ * Is this event for a ~5h session window? periodMs is authoritative (all
+ * providers pass MS_5H for session windows; grok reuses the "session" id for
+ * longer weekly/period windows, so the id alone is unreliable). Falls back to
+ * a "5h" id/label prefix when period is unknown.
+ */
+function isSessionWindowEvent(event) {
+    var period = Number(event && event.periodMs) || 0
+    if (period > 0)
+        return Math.abs(period - SESSION_WINDOW_MS) <= SESSION_WINDOW_MS * 0.2
+    var id = String((event && event.windowId) || "")
+    var label = String((event && event.windowLabel) || "")
+    return id.indexOf("5h") === 0 || label.indexOf("5h") === 0
+}
+
+/**
+ * Drop session-window events below the usage threshold from the notification
+ * set. Returns the subset to notify on (may be empty → no notification).
+ * Threshold <= 0 disables the gate entirely.
+ */
+function filterNotificationEvents(events, opts) {
+    var threshold = Number(opts && opts.sessionNotifyMinUsagePercent) || 0
+    if (threshold <= 0)
+        return events
+    var out = []
+    for (var i = 0; i < events.length; i++) {
+        var ev = events[i]
+        if (isSessionWindowEvent(ev)
+                && (Number(ev.previousUsagePercent) || 0) < threshold)
+            continue
+        out.push(ev)
+    }
+    return out
 }
 
 /**
@@ -241,7 +283,7 @@ function isWindowReset(prev, next, opts) {
  * @returns {{ events: object[], notification: {title,text}|null, envelopes: object[] }}
  */
 function detectResets(input) {
-    var empty = { events: [], notification: null, envelopes: [] }
+    var empty = { events: [], notification: null, notificationSuppressed: 0, envelopes: [] }
     if (!input)
         return empty
 
@@ -256,7 +298,8 @@ function detectResets(input) {
         graceMs: input.graceMs,
         minResetJumpMs: input.minResetJumpMs,
         minPeriodJumpFraction: input.minPeriodJumpFraction,
-        minUsageDropPercent: input.minUsageDropPercent
+        minUsageDropPercent: input.minUsageDropPercent,
+        sessionNotifyMinUsagePercent: input.sessionNotifyMinUsagePercent
     })
     if (input.options) {
         var extra = mergeOptions(input.options)
@@ -268,6 +311,8 @@ function detectResets(input) {
             opts.minPeriodJumpFraction = extra.minPeriodJumpFraction
         if (input.minUsageDropPercent === undefined)
             opts.minUsageDropPercent = extra.minUsageDropPercent
+        if (input.sessionNotifyMinUsagePercent === undefined)
+            opts.sessionNotifyMinUsagePercent = extra.sessionNotifyMinUsagePercent
         if (input.nowMs === undefined)
             opts.nowMs = extra.nowMs
     }
@@ -317,9 +362,13 @@ function detectResets(input) {
     for (var e = 0; e < events.length; e++)
         envelopes.push(buildLogEnvelope(events[e]))
 
+    var notifyEvents = filterNotificationEvents(events, opts)
+
     return {
         events: events,
-        notification: formatNotification(events, profile),
+        notification: notifyEvents.length
+            ? formatNotification(notifyEvents, profile) : null,
+        notificationSuppressed: events.length - notifyEvents.length,
         envelopes: envelopes
     }
 }
