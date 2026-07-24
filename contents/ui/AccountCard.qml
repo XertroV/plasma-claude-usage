@@ -192,10 +192,13 @@ Rectangle {
         property: "celebrationProgress"
         from: 0
         to: 1
-        // Reduced-motion environments can expose zero duration tokens. Keep the
-        // colour/border/glyph acknowledgement visible while spatial state stays neutral.
-        duration: Math.max(cardRoot.reducedMotion ? 480 : 1,
-            Kirigami.Units.longDuration * 3 + Kirigami.Units.shortDuration)
+        // Fixed set-piece duration. Kirigami.Units durations are scaled by the
+        // user's animation-speed factor (kdeglobals AnimationDurationFactor);
+        // on fast settings (e.g. 0.18) the old units-based formula collapsed to
+        // ~160ms — a ~10-frame flicker that reads as broken. A celebration is a
+        // set piece, not a UI transition, so only "animations off" (reduced
+        // motion) shortens it.
+        duration: cardRoot.reducedMotion ? 480 : 1100
         easing.type: Easing.Linear
         onFinished: cardRoot.restoreIdleChrome()
     }
