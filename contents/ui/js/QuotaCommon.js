@@ -321,6 +321,17 @@ function usageColor(percent, theme) {
     return theme.negativeTextColor
 }
 
+/**
+ * One notch more severe than the given pace color: positive/active → neutral,
+ * neutral → negative, negative stays negative. Used for the over-pace segment
+ * so the over-burn past the time marker always reads as an escalation.
+ */
+function escalateSeverityColor(color, theme) {
+    if (String(color) === String(theme.negativeTextColor)) return theme.negativeTextColor
+    if (String(color) === String(theme.neutralTextColor)) return theme.negativeTextColor
+    return theme.neutralTextColor
+}
+
 /** Optional nowMs: live pace color without relying on a pre-mutated timePercent (B027). */
 function windowPaceColor(window, colorMode, theme, nowMs) {
     var rawTime = (nowMs !== undefined && nowMs !== null && nowMs > 0)

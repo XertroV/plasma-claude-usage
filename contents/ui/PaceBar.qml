@@ -66,15 +66,15 @@ Item {
             color: barRoot.paceColor
         }
 
-        // time → usage: over-pace burn (ahead of schedule)
+        // time → usage: over-pace burn (ahead of schedule).
+        // Always one notch more severe than the base pace color, so the
+        // over-burn past the time marker reads as a distinct escalation.
         Rectangle {
             visible: barRoot.hasPace && barRoot.usage > barRoot.timeP + 0.25
             x: parent.width * (barRoot.timeP / 100)
             width: parent.width * ((barRoot.usage - barRoot.timeP) / 100)
             height: parent.height
-            color: barRoot.pace >= 2.0
-                   ? Kirigami.Theme.negativeTextColor
-                   : Kirigami.Theme.neutralTextColor
+            color: QC.escalateSeverityColor(barRoot.paceColor, Kirigami.Theme)
         }
 
         // usage → time: soft headroom when under pace
