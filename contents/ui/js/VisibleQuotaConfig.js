@@ -64,7 +64,8 @@ var CATALOG = [
         title: "Z.ai",
         windows: [
             { id: "session", label: "5h", defaultVisible: true },
-            { id: "weekly", label: "mo", defaultVisible: true }
+            { id: "weekly", label: "7d", defaultVisible: true },
+            { id: "monthly_mcp", label: "mo", defaultVisible: true }
         ]
     },
     {
@@ -471,6 +472,33 @@ function mapToPolicy(map) {
 }
 
 /**
+ * Legacy zai policies predate the 7d token window: their "weekly" key meant
+ * the monthly MCP window (now monthly_mcp). Copy the legacy value onto
+ * monthly_mcp so the monthly window keeps the user's intent; the new 7d
+ * window inherits the same value (best available guess for "the secondary
+ * window"). Policies written after the catalogue change always include
+ * monthly_mcp (the editor seeds the full catalogue), so this only fires for
+ * pre-change maps/arrays.
+ */
+function migrateZaiLegacyVisibility(prov, entry) {
+    if (prov !== "zai" || !entry)
+        return entry
+    if (Array.isArray(entry)) {
+        if (entry.indexOf("weekly") >= 0 && entry.indexOf("monthly_mcp") < 0)
+            return entry.concat(["monthly_mcp"])
+        return entry
+    }
+    if (typeof entry === "object") {
+        if (entry.weekly !== undefined && entry.monthly_mcp === undefined) {
+            var copy = cloneOwn(entry)
+            copy.monthly_mcp = !!entry.weekly
+            return copy
+        }
+    }
+    return entry
+}
+
+/**
  * Decode visibleWindowsJson (string or already-parsed) into a private policy.
  *
  * Forms (exact runtime meaning preserved from QuotaCommon):
@@ -518,7 +546,7 @@ function decodePersisted(persisted) {
     var any = false
     for (var prov in parsed) {
         if (!parsed.hasOwnProperty(prov)) continue
-        var entry = parsed[prov]
+        var entry = migrateZaiLegacyVisibility(prov, parsed[prov])
         if (entry === undefined || entry === null) continue
         if (Array.isArray(entry)) {
             if (!entry.length) continue

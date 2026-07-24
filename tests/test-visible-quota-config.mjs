@@ -40,7 +40,7 @@ assert.deepEqual(provider(defaults, "grok").windows.map(w => [w.id, w.checked]),
     ["session", true], ["weekly", true], ["on_demand", false]
 ])
 assert.deepEqual(provider(defaults, "zai").windows.map(w => [w.id, w.checked]),
-                 [["session", true], ["weekly", true]])
+                 [["session", true], ["weekly", true], ["monthly_mcp", true]])
 assert.deepEqual(provider(defaults, "minimax").windows.map(w => [w.id, w.checked]),
                  [["5h/general", true], ["wk/general", true]])
 assert.deepEqual(provider(defaults, "kimi").windows.map(w => [w.id, w.checked]),
@@ -80,8 +80,9 @@ const parsed = {
                            end: "2026-07-24T00:00:00Z" },
           creditUsagePercent: 1, onDemandCap: 1000, onDemandUsed: 1 }),
     zai: QP.parseZai({ limits: [
-        { type: "TOKENS_LIMIT", percentage: 1 },
-        { type: "TIME_LIMIT", percentage: 2 }
+        { type: "TOKENS_LIMIT", unit: 3, percentage: 1 },
+        { type: "TOKENS_LIMIT", unit: 6, percentage: 2 },
+        { type: "TIME_LIMIT", unit: 5, percentage: 3 }
     ]}),
     minimax: QP.parseMinimax({ model_remains: [{
         model_name: "general", current_interval_total_count: 10,
@@ -108,6 +109,42 @@ assert.equal(provider(defaults, "claude").windows.some(w =>
     w.id === "weekly_future_model"), false)
 assert.equal(parsed.claude.windows.find(w =>
     w.id === "weekly_future_model").defaultVisible, false)
+
+// Reverse drift: z.ai parser fixture emits no IDs outside the catalogue
+assert.deepEqual(parsed.zai.windows.map(w => w.id).sort(),
+    provider(defaults, "zai").windows.map(w => w.id).sort())
+
+// Legacy z.ai visibility migration: pre-7d policies' "weekly" meant the
+// monthly MCP window. The value is copied onto monthly_mcp; weekly (7d)
+// inherits the same value as best-guess intent.
+const legacyOff = VQ.configuration({
+    persisted: '{"zai":{"session":true,"weekly":false}}'
+})
+assert.deepEqual(provider(legacyOff, "zai").windows.map(w => [w.id, w.checked]), [
+    ["session", true], ["weekly", false], ["monthly_mcp", false]
+])
+const legacyOn = VQ.configuration({
+    persisted: '{"zai":{"session":true,"weekly":true}}'
+})
+assert.deepEqual(provider(legacyOn, "zai").windows.map(w => [w.id, w.checked]), [
+    ["session", true], ["weekly", true], ["monthly_mcp", true]
+])
+// Legacy strict allowlist: "weekly" listed => monthly_mcp allowed too
+const legacyStrict = VQ.configuration({ persisted: '{"zai":["session","weekly"]}' })
+assert.deepEqual(provider(legacyStrict, "zai").windows.map(w => [w.id, w.checked]), [
+    ["session", true], ["weekly", true], ["monthly_mcp", true]
+])
+const legacyStrictOff = VQ.configuration({ persisted: '{"zai":["session"]}' })
+assert.deepEqual(provider(legacyStrictOff, "zai").windows.map(w => [w.id, w.checked]), [
+    ["session", true], ["weekly", false], ["monthly_mcp", false]
+])
+// Post-change policies already carry monthly_mcp: no migration, weekly untouched
+const modern = VQ.configuration({
+    persisted: '{"zai":{"session":true,"weekly":false,"monthly_mcp":true}}'
+})
+assert.deepEqual(provider(modern, "zai").windows.map(w => [w.id, w.checked]), [
+    ["session", true], ["weekly", false], ["monthly_mcp", true]
+])
 
 // Event semantics and idempotence
 const hiddenWeekly = VQ.configuration({

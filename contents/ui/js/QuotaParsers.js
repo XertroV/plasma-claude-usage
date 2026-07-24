@@ -355,21 +355,85 @@ function parseMinimax(data) {
     return r
 }
 
+/**
+ * Next 1st-of-month UTC in ms. Z.ai monthly MCP quota resets on the 1st UTC
+ * when the API omits nextResetTime (docs-usage/zai.md in ~/src/quotas).
+ */
+function nextMonthStartUtcMs(nowMs) {
+    var d = new Date(Number(nowMs) || Date.now())
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)
+}
+
+/**
+ * Z.ai Coding Plan quota (api.z.ai/api/monitor/usage/quota/limit).
+ * Parity with ~/src/quotas src/providers/zai.rs + docs-usage/zai.md.
+ *
+ * The API has returned two shapes for the type discriminator:
+ *   (a) 2026-04 docs: type = label ("5h Token"/"Weekly Token"/"MCP usage(1 Month)"),
+ *       rawType = TOKENS_LIMIT|TIME_LIMIT
+ *   (b) 2026-07 live: type = TOKENS_LIMIT|TIME_LIMIT, rawType absent
+ * so classification uses rawType || type plus unit (3=hours→5h, 6=weeks→7d,
+ * 5=months→MCP) and label heuristics as fallback.
+ *
+ * Usage numbers come in two shapes: full {usage: limit, currentValue: used}
+ * and sparse {percentage} only (seen for near-empty 5h windows). Prefer the
+ * computed ratio when both limit and used are present.
+ */
 function parseZai(data) {
+    // Business-error envelope ({code: !=200, msg}) arrives with HTTP 200 —
+    // surface it instead of silently rendering an empty card.
+    if (data && data.code !== undefined && data.code !== null
+            && Number(data.code) !== 200) {
+        throw new Error("z.ai API error " + data.code + ": "
+            + (data.msg || "unknown"))
+    }
+
     var r = emptyResult()
-    var container = data.data || data
-    var limits = container.limits || []
+    var container = (data && data.data) || data || {}
+    var limits = Array.isArray(container.limits) ? container.limits : []
+
+    var level = String(container.level || "").trim()
+    r.planName = level ? "Z.ai " + level : "Z.ai Coding Plan"
+
     for (var i = 0; i < limits.length; i++) {
         var entry = limits[i]
-        if (entry.type === "TOKENS_LIMIT") {
-            r.windows.push(QC.makeWindow("session", "5h", entry.percentage || 0, QC.parseResetMs(entry.nextResetTime), MS_5H, "primary", true))
-        } else if (entry.type === "TIME_LIMIT") {
-            r.windows.push(QC.makeWindow("weekly", "mo", entry.percentage || 0, QC.parseResetMs(entry.nextResetTime), MS_30D, "primary", true))
+        if (!entry) continue
+        var label = String(entry.type || "")
+        var raw = String(entry.rawType || entry.type || "")
+        var unit = Number(entry.unit) || 0
+
+        var limit = Number(entry.usage)
+        var used = entry.currentValue !== undefined && entry.currentValue !== null
+            ? Number(entry.currentValue) : NaN
+        var pct
+        if (limit > 0 && isFinite(used))
+            pct = Math.max(0, Math.min(100, (used / limit) * 100))
+        else
+            pct = Math.max(0, Math.min(100, Number(entry.percentage) || 0))
+
+        var resetMs = QC.parseResetMs(entry.nextResetTime)
+
+        if (raw === "TOKENS_LIMIT") {
+            if (unit === 6 || /week/i.test(label)) {
+                r.windows.push(QC.makeWindow("weekly", "7d", pct, resetMs,
+                    MS_7D, "primary", true))
+            } else if (unit === 3 || /5h|5\s*hour/i.test(label)
+                    || raw === label) {
+                r.windows.push(QC.makeWindow("session", "5h", pct, resetMs,
+                    MS_5H, "primary", true))
+            } else {
+                r.windows.push(QC.makeWindow("tokens", label || "tokens", pct,
+                    resetMs, 0, "extra", false))
+            }
+        } else if (raw === "TIME_LIMIT") {
+            // Monthly MCP call quota; resets 1st of month UTC when the API
+            // omits nextResetTime.
+            if (!resetMs)
+                resetMs = nextMonthStartUtcMs(Date.now())
+            r.windows.push(QC.makeWindow("monthly_mcp", "mo", pct, resetMs,
+                MS_30D, "primary", true))
         }
     }
-    var planName = container.planName || container.packageName || ""
-    if (planName) r.planName = planName.charAt(0).toUpperCase() + planName.slice(1)
-    else r.planName = "Z.ai"
     return r
 }
 

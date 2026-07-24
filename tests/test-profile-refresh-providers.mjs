@@ -279,18 +279,84 @@ assert.equal(zai.requests[0].endpoint, "quota-limit")
 // Z.ai uses raw Authorization (no Bearer prefix)
 assert.equal(zai.requests[0].headers.Authorization, "zai-key")
 const zaiBody = JSON.stringify({
+    code: 200,
+    msg: "Operation successful",
     data: {
-        planName: "lite",
+        level: "max",
         limits: [
-            { type: "TOKENS_LIMIT", percentage: 10, nextResetTime: "2026-07-17T12:00:00Z" },
-            { type: "TIME_LIMIT", percentage: 20, nextResetTime: "2026-08-01T00:00:00Z" }
+            { type: "TIME_LIMIT", unit: 5, number: 1, usage: 4000,
+              currentValue: 89, remaining: 3911, percentage: 2,
+              nextResetTime: 1785504055979 },
+            { type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 0 }
         ]
     }
 })
 const zaiOut = zai.finalize([okExchange(zai.requests[0], zaiBody)])
 assert.equal(zaiOut.kind, "success")
-assert.equal(zaiOut.usageResult.planName, "Lite")
+assert.equal(zaiOut.usageResult.planName, "Z.ai max")
 assert.equal(zaiOut.usageResult.windows.length, 2)
+const zaiMonthly = zaiOut.usageResult.windows[0]
+assert.equal(zaiMonthly.id, "monthly_mcp")
+assert.equal(zaiMonthly.label, "mo")
+assert.ok(Math.abs(zaiMonthly.usagePercent - 2.225) < 0.001) // 89/4000, not percentage field
+assert.equal(zaiMonthly.resetAtMs, 1785504055979)
+const zaiSession = zaiOut.usageResult.windows[1]
+assert.equal(zaiSession.id, "session")
+assert.equal(zaiSession.label, "5h")
+assert.equal(zaiSession.usagePercent, 0)
+
+// Weekly token window (unit 6) maps to weekly/7d, not a second 5h session
+const zaiWeeklyBody = JSON.stringify({
+    data: { level: "pro", limits: [
+        { type: "TOKENS_LIMIT", unit: 6, number: 7, usage: 5000000,
+          currentValue: 2650000, remaining: 2350000, percentage: 53,
+          nextResetTime: 1713388800000 }
+    ] }
+})
+const zaiWeeklyOut = zai.finalize([okExchange(zai.requests[0], zaiWeeklyBody)])
+assert.equal(zaiWeeklyOut.usageResult.windows.length, 1)
+assert.equal(zaiWeeklyOut.usageResult.windows[0].id, "weekly")
+assert.equal(zaiWeeklyOut.usageResult.windows[0].label, "7d")
+assert.equal(zaiWeeklyOut.usageResult.windows[0].usagePercent, 53)
+assert.equal(zaiWeeklyOut.usageResult.windows[0].periodMs, 7 * 86400000)
+
+// Docs shape (2026-04): label-style type + rawType discriminator
+const zaiDocsBody = JSON.stringify({
+    data: { level: "pro", limits: [
+        { type: "5h Token", rawType: "TOKENS_LIMIT", unit: 3, percentage: 7,
+          nextResetTime: 1712956800000 },
+        { type: "Weekly Token", rawType: "TOKENS_LIMIT", unit: 6, percentage: 53,
+          nextResetTime: 1713388800000 },
+        { type: "MCP usage(1 Month)", rawType: "TIME_LIMIT", unit: 5,
+          percentage: 4 }
+    ] }
+})
+const zaiDocsOut = zai.finalize([okExchange(zai.requests[0], zaiDocsBody)])
+assert.deepEqual(zaiDocsOut.usageResult.windows.map(w => w.id),
+    ["session", "weekly", "monthly_mcp"])
+// monthly MCP without nextResetTime → next 1st-of-month UTC
+assert.ok(zaiDocsOut.usageResult.windows[2].resetAtMs > NOW)
+
+// Business-error envelope at HTTP 200 → parse_error, not an empty card
+const zaiErrOut = zai.finalize([okExchange(zai.requests[0],
+    JSON.stringify({ code: 401, msg: "Invalid API key" }))])
+assert.equal(zaiErrOut.kind, "parse_error")
+assert.match(zaiErrOut.detail, /401.*Invalid API key/)
+
+// Hardening: null/non-object payloads and non-array limits → empty result
+assert.deepEqual(QP.parseZai(null).windows, [])
+assert.deepEqual(QP.parseZai({ data: { limits: "nope" } }).windows, [])
+assert.deepEqual(QP.parseZai({}).windows, [])
+
+// Hardening: computed ratio clamped when usage/currentValue disagree
+const clamped = QP.parseZai({ data: { limits: [
+    { type: "TIME_LIMIT", unit: 5, usage: 4000, currentValue: 5000 }
+] } })
+assert.equal(clamped.windows[0].usagePercent, 100)
+const clampedNeg = QP.parseZai({ data: { limits: [
+    { type: "TIME_LIMIT", unit: 5, usage: 4000, currentValue: -5 }
+] } })
+assert.equal(clampedNeg.windows[0].usagePercent, 0)
 
 // ── Kimi ────────────────────────────────────────────────────────────
 const kimi = Providers.prepare(
