@@ -95,12 +95,12 @@ function eligibleProfileIds(profiles, limits) {
     return eligible
 }
 
-function selectProfileId(profiles, limits, randomFn) {
-    var ids = eligibleProfileIds(profiles, limits)
+function pickRandomId(ids, randomFn) {
+    var source = ids || []
     var random
     var index
 
-    if (ids.length === 0)
+    if (source.length === 0)
         return ""
 
     random = randomFn()
@@ -109,6 +109,10 @@ function selectProfileId(profiles, limits, randomFn) {
     else if (random >= 1)
         random = 1
 
-    index = random === 1 ? ids.length - 1 : Math.floor(random * ids.length)
-    return ids[index]
+    index = random === 1 ? source.length - 1 : Math.floor(random * source.length)
+    return source[index]
+}
+
+function selectProfileId(profiles, limits, randomFn) {
+    return pickRandomId(eligibleProfileIds(profiles, limits), randomFn)
 }

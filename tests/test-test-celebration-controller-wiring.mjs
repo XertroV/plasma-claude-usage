@@ -222,11 +222,15 @@ function validate(controller, main, cardsView) {
     const consume = functionBlock(controller, "consumeTestCelebration")
     const consumeCode = codeMask(consume)
     assert.match(consumeCode, /TestCelebrationRequests\.consume\(\s*raw,\s*testCelebrationReplayState,\s*Date\.now\(\)\)/)
-    assert.match(consumeCode, /TestCelebrationRequests\.selectProfileId\(\s*publicProfileList,\s*\{[\s\S]*compactMaxCards:\s*compactCardLimit[\s\S]*fullMaxCards:\s*fullCardLimit[\s\S]*\},\s*(?:Math\.random|function\s*\()/)
+    // Selection prefers the view-reported visible card ids, with the
+    // first-card-limits eligibility list as the no-view fallback.
+    assert.match(consumeCode, /testCelebrationVisibleIds\s*&&\s*testCelebrationVisibleIds\.length/)
+    assert.match(consumeCode, /TestCelebrationRequests\.eligibleProfileIds\(\s*publicProfileList,\s*\{[\s\S]*compactMaxCards:\s*compactCardLimit[\s\S]*fullMaxCards:\s*fullCardLimit[\s\S]*\}\s*\)/)
+    assert.match(consumeCode, /TestCelebrationRequests\.pickRandomId\(candidateIds,\s*Math\.random\)/)
     const pureConsumeAt = position(consumeCode, "TestCelebrationRequests.consume(", "pure consumer call")
     const replayAt = position(consumeCode, "testCelebrationReplayState = result.state", "replay-state update")
     const acceptedAt = position(consumeCode, "if (!result.accepted) return", "accepted guard")
-    const selectAt = position(consumeCode, "TestCelebrationRequests.selectProfileId(", "eligible random selection")
+    const selectAt = position(consumeCode, "TestCelebrationRequests.pickRandomId(", "eligible random selection")
     const noIdAt = position(consumeCode, "if (!selectedId) return", "empty-selection guard")
     const triggerCalls = [...consumeCode.matchAll(/\btriggerCardCelebration\s*\([^)]*\)/g)]
     assert.equal(triggerCalls.length, 1,
@@ -244,6 +248,17 @@ function validate(controller, main, cardsView) {
     assert.match(compactCards, /celebrateGeneration:\s*root\.usageController/)
     assert.match(fullCards, /celebrateProfileId:\s*root\.usageController/)
     assert.match(fullCards, /celebrateGeneration:\s*root\.usageController/)
+
+    // Random selection targets cards that are actually rendered: the view
+    // publishes the ids of its first maxCards cards and both mounted views
+    // report them into the controller, on change and on creation.
+    assert.match(controller, /property var testCelebrationVisibleIds: \[\]/)
+    assert.match(cardsView, /readonly property var visibleProfileIds/)
+    assert.match(cardsView, /Math\.min\(list\.length, maxCards\)/)
+    for (const view of [compactCards, fullCards]) {
+        assert.match(view, /onVisibleProfileIdsChanged: if \(root\.usageController\)[\s\S]*?testCelebrationVisibleIds = visibleProfileIds/)
+        assert.match(view, /Component\.onCompleted: if \(root\.usageController\)[\s\S]*?testCelebrationVisibleIds = visibleProfileIds/)
+    }
 }
 
 function replaced(source, oldText, newText, description) {

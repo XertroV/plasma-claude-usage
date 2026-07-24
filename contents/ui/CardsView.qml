@@ -50,6 +50,18 @@ Item {
         return enabledList()
     }
 
+    /** Ids of the cards actually rendered (first maxCards) — celebration targets. */
+    readonly property var visibleProfileIds: {
+        var list = cards
+        var n = Math.min(list.length, maxCards)
+        var ids = []
+        for (var i = 0; i < n; i++) {
+            if (list[i] && list[i].id)
+                ids.push(String(list[i].id))
+        }
+        return ids
+    }
+
     implicitWidth: Math.max(cardMinWidth, cardFlow.implicitWidth)
     implicitHeight: Math.max(Kirigami.Units.gridUnit * 4, cardFlow.implicitHeight)
 

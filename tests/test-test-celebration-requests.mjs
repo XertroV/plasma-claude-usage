@@ -15,6 +15,7 @@ const Requests = loadQmlJs(
         "serializeRequest",
         "consume",
         "eligibleProfileIds",
+        "pickRandomId",
         "selectProfileId"
     ])
 
@@ -203,6 +204,20 @@ const limitsSnapshot = { ...limits }
     assert.equal(Requests.selectProfileId(selectable, selectionLimits, () => Number.NaN), "a")
     assert.equal(Requests.selectProfileId([], selectionLimits, () => 0.5), "")
     assert.deepEqual(selectable, [{ id: "a" }, { id: "b" }, { id: "c" }])
+}
+
+// pickRandomId: same clamping contract over an explicit id list (used with the
+// view-reported visible card ids).
+{
+    const ids = ["x", "y"]
+    assert.equal(Requests.pickRandomId(ids, () => 0), "x")
+    assert.equal(Requests.pickRandomId(ids, () => 0.5), "y")
+    assert.equal(Requests.pickRandomId(ids, () => 1), "y")
+    assert.equal(Requests.pickRandomId(ids, () => -1), "x")
+    assert.equal(Requests.pickRandomId(ids, () => Number.NaN), "x")
+    assert.equal(Requests.pickRandomId([], () => 0.5), "")
+    assert.equal(Requests.pickRandomId(null, () => 0.5), "")
+    assert.deepEqual(ids, ["x", "y"])
 }
 
 console.log("All test-celebration request tests passed.")

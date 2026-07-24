@@ -35,6 +35,9 @@ Item {
     readonly property int fullCardLimit: 12
     property var testCelebrationReplayState: ({})
     property bool testCelebrationPollBusy: false
+    // Ids of cards currently rendered by the mounted CardsView; test
+    // celebrations pick randomly from these so the animation is always visible.
+    property var testCelebrationVisibleIds: []
 
     // Config-impact coalescing (moved from main.qml in T005): accumulate kcfg keys
     // then classify via ProfileRegistry.configurationChanged (rediscover > membership > soft).
@@ -239,13 +242,17 @@ Item {
         testCelebrationReplayState = result.state
         if (!result.accepted) return
 
-        var selectedId = TestCelebrationRequests.selectProfileId(
-            publicProfileList,
-            {
-                compactMaxCards: compactCardLimit,
-                fullMaxCards: fullCardLimit
-            },
-            Math.random)
+        // Prefer the cards the mounted view actually renders; fall back to the
+        // first-card-limits heuristic when no view has reported in yet.
+        var candidateIds = (testCelebrationVisibleIds && testCelebrationVisibleIds.length)
+                ? testCelebrationVisibleIds
+                : TestCelebrationRequests.eligibleProfileIds(
+                    publicProfileList,
+                    {
+                        compactMaxCards: compactCardLimit,
+                        fullMaxCards: fullCardLimit
+                    })
+        var selectedId = TestCelebrationRequests.pickRandomId(candidateIds, Math.random)
         if (!selectedId) return
         triggerCardCelebration(selectedId)
     }

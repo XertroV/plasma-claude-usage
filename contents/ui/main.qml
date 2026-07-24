@@ -327,6 +327,11 @@ PlasmoidItem {
                 if (root.usageController && p && p.id)
                     root.usageController.refreshProfile(p.id)
             }
+            // Test celebrations target a random *visible* card
+            onVisibleProfileIdsChanged: if (root.usageController)
+                root.usageController.testCelebrationVisibleIds = visibleProfileIds
+            Component.onCompleted: if (root.usageController)
+                root.usageController.testCelebrationVisibleIds = visibleProfileIds
         }
     }
 
@@ -387,6 +392,11 @@ PlasmoidItem {
                         if (root.usageController && p && p.id)
                             root.usageController.refreshProfile(p.id)
                     }
+                    // Test celebrations target a random *visible* card
+                    onVisibleProfileIdsChanged: if (root.usageController)
+                        root.usageController.testCelebrationVisibleIds = visibleProfileIds
+                    Component.onCompleted: if (root.usageController)
+                        root.usageController.testCelebrationVisibleIds = visibleProfileIds
                 }
             }
 
