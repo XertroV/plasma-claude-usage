@@ -195,6 +195,45 @@ function formatDollars(n) {
     return v.toFixed(2)
 }
 
+/** Short card labels for Grok productUsage rows (parity with quotas). */
+function shortenGrokProduct(name) {
+    if (name === "GrokBuild") return "build"
+    if (name === "Api" || name === "API") return "api"
+    if (name === "GrokChat") return "chat"
+    return name || "product"
+}
+
+/**
+ * Collect productUsage rows that carry a numeric usagePercent.
+ * Skips bare products (e.g. GrokChat without a percent).
+ */
+function grokProductSegments(products) {
+    var segments = []
+    if (!products || !products.length) return segments
+    for (var i = 0; i < products.length; i++) {
+        var prod = products[i]
+        if (!prod) continue
+        var rawPct = prod.usagePercent != null ? prod.usagePercent
+                   : (prod.usage_percent != null ? prod.usage_percent : null)
+        if (rawPct == null) continue
+        var pct = Number(rawPct)
+        if (isNaN(pct)) continue
+        var short = shortenGrokProduct(prod.product || prod.name || "product")
+        segments.push({ id: short, label: short, percent: pct })
+    }
+    return segments
+}
+
+function formatGrokSegmentTooltip(segments) {
+    if (!segments || !segments.length) return ""
+    var parts = []
+    for (var i = 0; i < segments.length; i++) {
+        var s = segments[i]
+        parts.push(s.label + " " + Math.round(Number(s.percent) || 0) + "%")
+    }
+    return parts.join(" · ")
+}
+
 function parseGrok(defaultBody, creditsBody) {
     var r = emptyResult()
     var defaultCfg = (defaultBody && defaultBody.config) ? defaultBody.config : (defaultBody || {})
@@ -230,37 +269,43 @@ function parseGrok(defaultBody, creditsBody) {
     else
         periodMs = MS_7D
 
-    // Weekly / period product usage from ?format=credits (session UI slot).
+    // Weekly / period usage from ?format=credits (session UI slot).
+    // Combined pool = creditUsagePercent (Api + GrokBuild + …), matching quotas
+    // and Grok Build /usage. Product rows are a breakdown of the same pool —
+    // attached as usageSegments for dual-fill on PaceBar, not as the primary %.
     // When credits body is present with a period but no percentages, still emit
     // a 0% period row so dual-fetch success after token refresh shows both mo
-    // and 7d (B033). Products without any usage field (e.g. bare "Api") are skipped.
-    var weeklyPct = null
+    // and 7d (B033). Products without any usage field (e.g. bare "Api") skipped.
     var products = creditsCfg.productUsage || creditsCfg.product_usage || []
-    if (products && products.length) {
-        for (var i = 0; i < products.length; i++) {
-            var prod = products[i]
-            var name = prod.product || "product"
-            var rawPct = prod.usagePercent != null ? prod.usagePercent
-                       : (prod.usage_percent != null ? prod.usage_percent : null)
-            if (rawPct == null) continue
-            var pct = Number(rawPct)
-            if (isNaN(pct)) continue
-            var short = name === "GrokBuild" ? "build" : name
-            var disp = periodLabel + "/" + short
-            if (weeklyPct === null) {
-                weeklyPct = pct
-                r.windows.push(QC.makeWindow("session", disp, pct, periodEnd, periodMs, "primary", true))
-            } else {
-                r.windows.push(QC.makeWindow("extra_" + short, disp, pct, periodEnd, periodMs, "extra", false))
-            }
-        }
+    var segments = grokProductSegments(products)
+    var productSum = 0
+    for (var si = 0; si < segments.length; si++)
+        productSum += Number(segments[si].percent) || 0
+
+    var weeklyPct = null
+    var overall = creditsCfg.creditUsagePercent != null ? Number(creditsCfg.creditUsagePercent)
+                : (creditsCfg.credit_usage_percent != null ? Number(creditsCfg.credit_usage_percent) : null)
+    if (overall != null && !isNaN(overall)) {
+        weeklyPct = overall
+    } else if (segments.length > 0) {
+        // No overall field: sum product percents (shared pool, not independent caps).
+        weeklyPct = Math.min(100, productSum)
     }
-    if (weeklyPct === null) {
-        var overall = creditsCfg.creditUsagePercent != null ? Number(creditsCfg.creditUsagePercent)
-                    : (creditsCfg.credit_usage_percent != null ? Number(creditsCfg.credit_usage_percent) : null)
-        if (overall != null && !isNaN(overall)) {
-            r.windows.push(QC.makeWindow("session", periodLabel, overall, periodEnd, periodMs, "primary", true))
-            weeklyPct = overall
+
+    if (weeklyPct !== null) {
+        var sessionWin = QC.makeWindow("session", periodLabel, weeklyPct,
+            periodEnd, periodMs, "primary", true)
+        if (segments.length > 0) {
+            sessionWin.usageSegments = segments
+            sessionWin.tooltipExtra = formatGrokSegmentTooltip(segments)
+        }
+        r.windows.push(sessionWin)
+        // Optional per-product extras (hidden by default) for power-user toggle.
+        for (var pi = 0; pi < segments.length; pi++) {
+            var seg = segments[pi]
+            var extraId = "extra_" + seg.id
+            r.windows.push(QC.makeWindow(extraId, periodLabel + "/" + seg.label,
+                seg.percent, periodEnd, periodMs, "extra", false))
         }
     }
     // Credits response present with a billing period but no usage fields (some

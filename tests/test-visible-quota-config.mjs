@@ -37,7 +37,8 @@ assert.deepEqual(provider(defaults, "codex").windows.map(w => [w.id, w.checked])
     ["extra_spk_7d", false]
 ])
 assert.deepEqual(provider(defaults, "grok").windows.map(w => [w.id, w.checked]), [
-    ["session", true], ["weekly", true], ["on_demand", false]
+    ["session", true], ["weekly", true], ["on_demand", false],
+    ["extra_build", false], ["extra_api", false]
 ])
 assert.deepEqual(provider(defaults, "zai").windows.map(w => [w.id, w.checked]),
                  [["session", true], ["weekly", true], ["monthly_mcp", true]])
@@ -78,7 +79,12 @@ const parsed = {
         { monthlyLimit: 10000, used: 1000, billingPeriodEnd: "2026-08-01T00:00:00Z" },
         { currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY",
                            end: "2026-07-24T00:00:00Z" },
-          creditUsagePercent: 1, onDemandCap: 1000, onDemandUsed: 1 }),
+          creditUsagePercent: 100,
+          productUsage: [
+              { product: "GrokBuild", usagePercent: 54 },
+              { product: "Api", usagePercent: 46 }
+          ],
+          onDemandCap: 1000, onDemandUsed: 1 }),
     zai: QP.parseZai({ limits: [
         { type: "TOKENS_LIMIT", unit: 3, percentage: 1 },
         { type: "TOKENS_LIMIT", unit: 6, percentage: 2 },

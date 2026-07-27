@@ -332,6 +332,47 @@ function escalateSeverityColor(color, theme) {
     return theme.neutralTextColor
 }
 
+/**
+ * Distinct fill color for a product segment on a multi-part usage bar.
+ * Known Grok products get stable colors; unknown ids cycle the theme palette.
+ * `fallback` is typically the live pace color (used for "build" / primary).
+ */
+function productSegmentColor(segmentId, theme, fallback) {
+    var id = String(segmentId || "").toLowerCase()
+    if (id === "build" || id === "grokbuild")
+        return fallback || theme.positiveTextColor
+    if (id === "api")
+        return theme.activeTextColor
+    if (id === "chat" || id === "grokchat")
+        return theme.neutralTextColor
+    // Stable cycle for unknown products
+    var palette = [
+        fallback || theme.positiveTextColor,
+        theme.activeTextColor,
+        theme.neutralTextColor,
+        theme.negativeTextColor
+    ]
+    var hash = 0
+    for (var i = 0; i < id.length; i++)
+        hash = (hash + id.charCodeAt(i) * (i + 1)) % 997
+    return palette[hash % palette.length]
+}
+
+/** Normalize usageSegments from a window (array or QML array-like). */
+function usageSegmentsList(window) {
+    if (!window) return []
+    var segs = window.usageSegments
+    if (!segs) return []
+    if (Array.isArray(segs)) return segs
+    if (typeof segs === "object" && typeof segs.length === "number" && segs.length >= 0) {
+        var out = []
+        for (var i = 0; i < segs.length; i++)
+            out.push(segs[i])
+        return out
+    }
+    return []
+}
+
 /** Optional nowMs: live pace color without relying on a pre-mutated timePercent (B027). */
 function windowPaceColor(window, colorMode, theme, nowMs) {
     var rawTime = (nowMs !== undefined && nowMs !== null && nowMs > 0)

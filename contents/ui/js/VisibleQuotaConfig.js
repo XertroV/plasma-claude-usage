@@ -54,9 +54,11 @@ var CATALOG = [
         provider: "grok",
         title: "Grok",
         windows: [
-            { id: "session", label: "session (product %)", defaultVisible: true },
+            { id: "session", label: "7d (Api + Build)", defaultVisible: true },
             { id: "weekly", label: "mo ($ allowance)", defaultVisible: true },
-            { id: "on_demand", label: "on-demand", defaultVisible: false }
+            { id: "on_demand", label: "on-demand", defaultVisible: false },
+            { id: "extra_build", label: "7d/build", defaultVisible: false },
+            { id: "extra_api", label: "7d/api", defaultVisible: false }
         ]
     },
     {

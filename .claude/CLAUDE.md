@@ -179,7 +179,8 @@ Headers:
 ```
 
 - Default billing → monthly $ allowance (`monthlyLimit`/`used` in USD cents) → weekly UI slot as %
-- `?format=credits` → weekly product usage % (`productUsage` / `creditUsagePercent`) → session UI slot
+- `?format=credits` → combined 7d pool (`creditUsagePercent` = Api + GrokBuild + …) → session UI slot;
+  per-product rows on `productUsage` become `usageSegments` (stacked PaceBar) + optional hidden extras
 - Dual-fetch; default body required, credits best-effort
 
 Fixtures: `fixture-examples/2026-07-13-grok-billing-*.json`.
