@@ -221,12 +221,9 @@ PlasmoidItem {
             }
         }
         if (!profile) return
-        detailWindow.profiles = root.profileList
-        detailWindow.nowMs = root.nowMs
-        detailWindow.dataEpoch = root.dataEpoch
-        detailWindow.sessionColorMode = Plasmoid.configuration.sessionColorMode || "capacity"
-        detailWindow.weeklyColorMode = Plasmoid.configuration.weeklyColorMode || "efficiency"
-        detailWindow.i18n = root.i18nObj
+        // nowMs/dataEpoch/profiles/color modes/i18n are declaratively bound on the
+        // DetailWindow instantiation. Never assign them here: an imperative
+        // assignment destroys the binding and freezes the countdown clock.
         detailWindow.showFor(profile)
     }
 
