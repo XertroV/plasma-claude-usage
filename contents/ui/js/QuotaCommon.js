@@ -268,10 +268,9 @@ function formatCountdown(resetAtMs, nowMs) {
     var minutes = Math.floor((diff % MS_HOUR) / 60000)
     var seconds = Math.floor((diff % 60000) / 1000)
     var days = Math.floor(hours / 24)
-    hours = hours % 24
 
-    if (diff >= 48 * MS_HOUR) {
-        return days + "d " + hours + "h"
+    if (diff >= 24 * MS_HOUR) {
+        return days + "d " + (hours % 24) + "h"
     }
     if (diff >= MS_HOUR) {
         return hours + "h " + minutes + "m"
