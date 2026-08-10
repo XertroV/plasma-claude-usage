@@ -41,7 +41,9 @@ function parseCredentials(profile, credentialText) {
     var trimmed = String(credentialText || "").trim()
     if (!trimmed)
         throw new Error("empty credentials")
-    if (profile && profile.isFlatFile && trimmed.indexOf("{") !== 0)
+    // Content that cannot be JSON is a flat token file even when the profile
+    // lacks isFlatFile (hand-configured custom profiles usually don't set it).
+    if (trimmed.indexOf("{") !== 0 && trimmed.indexOf("[") !== 0)
         return trimmed
     return JSON.parse(trimmed)
 }

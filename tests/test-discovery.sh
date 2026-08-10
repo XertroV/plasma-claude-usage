@@ -67,6 +67,12 @@ echo '{}' >"$TMP/.grok-3/auth.json"
 echo '{}' >"$TMP/.codex/auth.json"
 echo '{}' >"$TMP/.mmx-staging/config.json"
 
+# z.ai: flat token files at ~/.zai-* (e.g. ~/.zai-coding-plan) plus legacy ~/.api-zai
+echo 'zai-flat-token' >"$TMP/.zai-coding-plan"
+echo 'zai-legacy-token' >"$TMP/.api-zai"
+echo 'junk' >"$TMP/.zai-backup"        # junk suffix must be filtered
+: >"$TMP/.zai-empty"                   # empty flat file must be ignored
+
 # Dir without creds must be ignored
 mkdir -p "$TMP/.claude-monitor"
 # Plain file must not be treated as a profile dir
@@ -80,12 +86,18 @@ ids = sorted(r['id'] for r in rows)
 print('isolated ids:', ids)
 
 # Must discover arbitrary multi-account suffixes
-need = {'claude-default', 'claude-p', 'claude-work', 'claude-3', 'grok-3', 'codex-default', 'minimax-staging'}
+need = {'claude-default', 'claude-p', 'claude-work', 'claude-3', 'grok-3', 'codex-default', 'minimax-staging',
+        'zai-coding-plan', 'zai-default'}
 missing = need - set(ids)
 assert not missing, f'missing expected profiles: {missing}'
 
-# Must not pick up junk / non-hyphen backup forms / files
-forbid_sub = ('backup', 'shared', 'monitor', 'claude.json')
+# zai flat files must be flagged flat, cred path = the file itself
+zai = {r['id']: r for r in rows if r['provider'] == 'zai'}
+assert zai['zai-coding-plan']['isFlatFile'] is True
+assert zai['zai-coding-plan']['credPath'].endswith('/.zai-coding-plan')
+
+# Must not pick up junk / non-hyphen backup forms / files / empty tokens
+forbid_sub = ('backup', 'shared', 'monitor', 'claude.json', 'empty')
 for i in ids:
     for bad in forbid_sub:
         assert bad not in i.lower(), f'junk profile leaked: {i}'

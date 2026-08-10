@@ -505,22 +505,25 @@ const badJson = claude.finalize([
 ])
 assert.equal(badJson.kind, "parse_error")
 
-// planName fallback chain: empty parser plan + empty auth plan → profile.planName
-// Kimi string credentials
+// Non-JSON credential text is a flat token regardless of profile.isFlatFile.
+// Custom profiles configured by hand usually lack the flag (e.g. a raw z.ai
+// key at ~/.zai-coding-plan added as a custom profile) — the content itself
+// proves it cannot be a JSON credentials file.
 const kimiStr = Providers.prepare(
     { id: "ks", provider: "kimi", planName: "FromProfile" },
     "  raw-kimi-token  ",
     NOW
 )
-// Wait — string body without { is only flat when isFlatFile or JSON fails.
-// For kimi, typeof creds after JSON.parse of a string fails... "  raw-kimi-token  "
-// is not valid JSON, so prepare → auth_error. String token only via flat path or
-// after JSON object. Check string via JSON string? Actually credentials for kimi
-// as plain string only works if parseCredentials returns string for flat file.
-// Controller path: JSON.parse on non-flat. For kimi profile is not flat.
-// Re-test with object form already covered; string form with isFlatFile-like:
-// extractAuth for kimi: typeof creds === "string" ? String(creds).trim() : ...
-// parseCredentials only returns string for isFlatFile. Skip non-JSON string for kimi.
+assert.equal(kimiStr.auth.token, "raw-kimi-token", "kimi raw token without flat flag")
+
+const zaiFlatNoFlag = Providers.prepare(
+    { id: "zai-custom-3", provider: "zai" },
+    "zai-raw-token-value\n",
+    NOW
+)
+assert.equal(zaiFlatNoFlag.auth.token, "zai-raw-token-value", "zai raw token without flat flag")
+assert.equal(zaiFlatNoFlag.requests.length, 1)
+assert.match(zaiFlatNoFlag.requests[0].url, /api\.z\.ai/)
 
 // Codex OpenCode slot mapping already covered.
 // Verify token snapshot lives only in auth (no mutation of input profile)

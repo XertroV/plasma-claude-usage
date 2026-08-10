@@ -471,10 +471,25 @@ function collectSourceMetas(candidates, config, effects) {
     if (!isLegacySingleInstance(config)) {
         var custom = parseJsonConfig(config && config.customProfilesJson, [])
         if (Array.isArray(custom)) {
+            var discoveredEnd = merged.length
             for (var c = 0; c < custom.length; c++) {
                 var meta = materializeCustomMeta(custom[c], c)
-                if (meta)
-                    merged.push(meta)
+                if (!meta)
+                    continue
+                // A custom profile aimed at the same credential file as a
+                // discovered candidate absorbs it: the user-configured identity
+                // wins (stable id for renames/visibility config) and inherits
+                // discovery's flat-file evidence, instead of a duplicate card.
+                for (var d = discoveredEnd - 1; d >= 0; d--) {
+                    var disc = merged[d]
+                    if (disc && QC.pathsEqual(disc.credPath, meta.credPath)) {
+                        if (disc.isFlatFile)
+                            meta.isFlatFile = true
+                        merged.splice(d, 1)
+                        discoveredEnd--
+                    }
+                }
+                merged.push(meta)
             }
         }
     }

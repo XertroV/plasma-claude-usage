@@ -711,6 +711,31 @@ function discover(opts) {
     console.log("ok: invalid custom entries ignored")
 }
 
+// --- custom profile absorbs the discovered candidate for the same cred file ---
+{
+    const flat = "/home/u/.zai-coding-plan"
+    const candidates = [
+        makeCandidate({ id: "zai-coding-plan", provider: "zai", profileKey: "coding-plan",
+            configDir: flat, credPath: flat, credInode: "9:1", isFlatFile: true }),
+        makeCandidate({ id: "claude-default", provider: "claude", profileKey: "",
+            configDir: "/home/u/.claude", credPath: "/home/u/.claude/.credentials.json",
+            credInode: "9:2" })
+    ]
+    const customs = [
+        { id: "zai-custom-3", provider: "zai", path: flat, credPath: flat }
+    ]
+    const result = discover({
+        candidates,
+        config: multiConfig({ customProfilesJson: JSON.stringify(customs) })
+    })
+    assert.deepEqual(result.state.profiles.map(p => p.id),
+        ["claude-default", "zai-custom-3"],
+        "custom identity wins over discovered twin — no duplicate card")
+    const zai = result.state.profiles.find(p => p.id === "zai-custom-3")
+    assert.equal(zai.isFlatFile, true, "flat-file evidence inherited from discovery")
+    console.log("ok: custom absorbs discovered candidate at same cred file")
+}
+
 // --- first-wins duplicate ID + warning ---
 {
     const candidates = [

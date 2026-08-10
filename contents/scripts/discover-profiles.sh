@@ -145,6 +145,36 @@ scan_flat_file() {
     add_candidate "$provider" "$path" "$path" "true" ""
 }
 
+# Discover flat token FILES following the same multi-account convention as
+# scan_provider_dirs: .${base} and .${base}-<suffix> (e.g. ~/.zai-coding-plan).
+# Directories are left to scan_provider_dirs; empty files are ignored.
+scan_flat_multi() {
+    local provider="$1"
+    local base="$2"
+
+    local path name matches nullglob_was_set=0
+
+    shopt -q nullglob && nullglob_was_set=1
+    shopt -s nullglob
+    matches=("${HOME}/.${base}" "${HOME}/.${base}-"*)
+    if (( ! nullglob_was_set )); then
+        shopt -u nullglob
+    fi
+
+    for path in "${matches[@]}"; do
+        [[ -f "$path" && -s "$path" ]] || continue
+        name="${path##*/}"
+        if [[ "$name" != ".${base}" && "$name" != ".${base}-"* ]]; then
+            continue
+        fi
+        if profile_dir_is_junk "$base" "$name"; then
+            continue
+        fi
+        add_candidate "$provider" "$path" "$path" "true" \
+            "$(extract_dir_profile_key "$base" "$name")"
+    done
+}
+
 scan_opencode_file() {
     local cred_path="$1"
     local profile_key="$2"
@@ -162,6 +192,7 @@ scan_provider_dirs "minimax" "mmx" "config.json"
 
 scan_flat_file "minimax" ".minimax"
 scan_flat_file "zai" ".api-zai"
+scan_flat_multi "zai" "zai"
 scan_flat_file "kimi" ".kimi-for-coding"
 
 if [[ -n "${CLAUDE_CONFIG_DIR:-}" ]]; then

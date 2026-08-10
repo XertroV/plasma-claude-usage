@@ -9,7 +9,7 @@ KDE Plasma 6 widget for AI coding usage quotas. Supports multiple providers via 
 | Claude | `~/.claude/.credentials.json` | `api.anthropic.com/api/oauth/usage` |
 | Codex | `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 | Grok | `~/.grok/auth.json` | `cli-chat-proxy.grok.com/v1/billing` (+ `?format=credits`) |
-| Z.ai | OpenCode `auth.json` | `api.z.ai/.../quota/limit` |
+| Z.ai | flat token `~/.zai`/`~/.zai-*`/`~/.api-zai`, OpenCode `auth.json` | `api.z.ai/.../quota/limit` |
 | OpenCode | multi-account / auth.json | depends on sub-provider |
 
 Parity reference: `~/src/quotas` (Rust CLI) — keep window labeling and auth discovery in sync when quotas changes land.
