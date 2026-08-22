@@ -10,6 +10,7 @@ KDE Plasma 6 widget for AI coding usage quotas. Supports multiple providers via 
 | Codex | `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 | Grok | `~/.grok/auth.json` | `cli-chat-proxy.grok.com/v1/billing` (+ `?format=credits`) |
 | Z.ai | flat token `~/.zai`/`~/.zai-*`/`~/.api-zai`, OpenCode `auth.json` | `api.z.ai/.../quota/limit` |
+| Kimi | flat token `~/.kimi-for-coding`, OpenCode `kimi-for-coding` slot | `api.kimi.com/coding/v1/usages` |
 | OpenCode | multi-account / auth.json | depends on sub-provider |
 
 Parity reference: `~/src/quotas` (Rust CLI) — keep window labeling and auth discovery in sync when quotas changes land.
@@ -54,9 +55,10 @@ a batched record via `log-reset.sh` to
 - **Expiry estimates**: `estimateExpiryMs` derives approximate window expiry
   from recorded resets (`newResetAtMs − period`, else observedAt, rolled
   forward by whole periods when stale → confidence `rolled`).
-  `applyExpiryFallback` fills a missing provider reset time with the estimate
-  (kimi's 5h window may omit `reset_at`), tagging `resetAtSource`:
-  `provider` always wins over `history`.
+  `applyExpiryFallback` fills a missing provider reset time with the estimate,
+  tagging `resetAtSource`: `provider` always wins over `history`. Kimi's 5h
+  window does report a reset — nested as `limits[].detail.resetTime` — so the
+  estimate is now only a fallback for payloads that omit it.
 - **Misprediction audit**: every reset envelope gains `prediction` (the ETA we
   last showed, its source, when, remaining-then, and `errorMs` — negative =
   reset came early), `historyEstimateMs`, and the `recentObservations` ring,
@@ -185,6 +187,25 @@ Headers:
 
 Fixtures: `fixture-examples/2026-07-13-grok-billing-*.json`.
 
+## Kimi
+
+```
+GET https://api.kimi.com/coding/v1/usages
+Headers:
+  Authorization: Bearer <flat token from ~/.kimi-for-coding>
+```
+
+- **5h session**: `limits[]` entry whose `window` covers 2h–8h. `window.timeUnit`
+  is enum-prefixed (`TIME_UNIT_MINUTE`, so `duration: 300` = 5h) and the counters
+  live on the nested `detail`, as strings: `limit`, `used`, `remaining`,
+  `resetTime` (RFC3339, microsecond precision — QML's `Date` truncates it fine).
+  It is a protobuf JSON mapping, so **zero-valued fields are omitted** —
+  `detail.used` disappears at 0% and must be derived from `limit - remaining`.
+  `periodMs`/label derive from the reported duration so reset-history estimates
+  roll by the real period.
+- **7d**: top-level `usage` (`limit`, `used`, `remaining`, `resetTime`).
+- Fixture: `fixture-examples/2026-08-22-kimi-coding-usages.json`.
+
 ## Testing
 
 1. Install: `./install.sh`
@@ -198,6 +219,7 @@ Fixtures: `fixture-examples/2026-07-13-grok-billing-*.json`.
 - **Codex Pro shows 0% weekly**: old parser put sole primary on session; use duration-based slot mapping
 - **Codex "168h" label**: use day-preferring `formatWindowDuration`
 - **Grok not logged in**: run `grok login`; credentials at `~/.grok/auth.json`
+- **Kimi 5h shows 0% / no reset**: the 5h counters are on `limits[].detail` (`used`/`remaining`/`resetTime`), not on the entry; `timeUnit` is enum-prefixed; zero-valued fields are omitted
 
 ## Publishing
 

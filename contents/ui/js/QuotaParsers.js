@@ -482,25 +482,75 @@ function parseZai(data) {
     return r
 }
 
+/**
+ * Minutes covered by a kimi `limits[].window`, or 0 when unrecognised.
+ * The API sends enum-prefixed units ("TIME_UNIT_MINUTE"); older/mock payloads
+ * send the bare name ("HOUR"), so strip the prefix and any plural suffix.
+ */
+function kimiWindowMinutes(window) {
+    var w = window || {}
+    var duration = Number(w.duration || w.value || 0) || 0
+    if (duration <= 0) return 0
+    var unit = String(w.timeUnit || w.time_unit || "").toUpperCase()
+    unit = unit.replace(/^TIME_UNIT_/, "").replace(/S$/, "")
+    if (unit === "MINUTE") return duration
+    if (unit === "HOUR") return duration * 60
+    if (unit === "DAY") return duration * 1440
+    if (unit === "SECOND") return duration / 60
+    return 0
+}
+
+/**
+ * Reset instant for a kimi limits entry. The live API puts it on the nested
+ * `detail` as `resetTime`; keep the entry-level and snake_case spellings as
+ * fallbacks since payload shapes have varied.
+ */
+function kimiEntryResetMs(entry, detail) {
+    var e = entry || {}
+    var d = detail || {}
+    return QC.parseResetMs(d.resetTime || d.reset_time || d.reset_at || d.resetAt
+        || e.resetTime || e.reset_time || e.reset_at || e.resetAt)
+}
+
+/** Percent used from a kimi detail block, which reports remaining, not used. */
+function kimiDetailPercent(detail) {
+    var d = detail || {}
+    var limit = Number(d.limit)
+    if (!(limit > 0)) return 0
+    var used = d.used != null ? Number(d.used)
+        : d.remaining != null ? limit - Number(d.remaining)
+        : 0
+    if (!isFinite(used) || used < 0) used = 0
+    return Math.min(100, (used / limit) * 100)
+}
+
 function parseKimi(data) {
     var r = emptyResult()
     r.planName = "Kimi"
     // Order matches other providers: shorter session window first, then weekly.
     var limits = data.limits || []
     var sessionLimit = null
+    var sessionMinutes = 0
     for (var i = 0; i < limits.length; i++) {
-        var entry = limits[i]
-        var w = entry.window || {}
-        var duration = w.duration || 0
-        var unit = (w.timeUnit || w.time_unit || "").toUpperCase()
-        var minutes = unit === "MINUTE" ? duration : unit === "HOUR" ? duration * 60 : unit === "DAY" ? duration * 1440 : 0
-        if (minutes >= 120 && minutes <= 480) { sessionLimit = entry; break }
+        var minutes = kimiWindowMinutes(limits[i].window)
+        if (minutes >= 120 && minutes <= 480) {
+            sessionLimit = limits[i]
+            sessionMinutes = minutes
+            break
+        }
     }
-    if (!sessionLimit && limits.length > 0) sessionLimit = limits[0]
+    if (!sessionLimit && limits.length > 0) {
+        sessionLimit = limits[0]
+        sessionMinutes = kimiWindowMinutes(sessionLimit.window)
+    }
     if (sessionLimit) {
         var detail = sessionLimit.detail || {}
-        var pct = detail.limit > 0 ? ((detail.used || 0) / detail.limit) * 100 : 0
-        r.windows.push(QC.makeWindow("session", "5h", pct, QC.parseResetMs(sessionLimit.reset_at || sessionLimit.resetAt), MS_5H, "primary", true))
+        // Derive the period from the reported window so reset-history expiry
+        // estimates (ResetObservations) roll forward by the real period.
+        var periodMs = sessionMinutes > 0 ? sessionMinutes * 60000 : MS_5H
+        var label = sessionMinutes > 0 ? QC.formatWindowDuration(sessionMinutes * 60) : "5h"
+        r.windows.push(QC.makeWindow("session", label, kimiDetailPercent(detail),
+            kimiEntryResetMs(sessionLimit, detail), periodMs, "primary", true))
     }
 
     var usage = data.usage || {}

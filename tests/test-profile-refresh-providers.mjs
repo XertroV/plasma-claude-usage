@@ -379,6 +379,43 @@ const kimiBody = JSON.stringify({
 const kimiOut = kimi.finalize([okExchange(kimi.requests[0], kimiBody)])
 assert.equal(kimiOut.kind, "success")
 assert.ok(kimiOut.usageResult.windows.length >= 1)
+assert.equal(kimiOut.usageResult.windows[0].id, "session")
+assert.equal(kimiOut.usageResult.windows[0].resetAtMs,
+    Date.parse("2026-07-17T05:00:00Z"), "entry-level reset_at still honoured")
+
+// Live payload shape: enum-prefixed time unit, reset time + counters nested
+// under `detail`, string-typed. `detail.used` is absent here because the
+// protobuf JSON mapping omits zero-valued fields — derive it from remaining.
+const kimiLive = QP.parseKimi({
+    usage: { limit: "100", used: "21", remaining: "79",
+             resetTime: "2026-07-20T09:59:07.479363Z" },
+    limits: [{
+        window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
+        detail: { limit: "100", remaining: "60",
+                  resetTime: "2026-07-15T07:59:07.479363Z" }
+    }]
+})
+const kimiSession = kimiLive.windows.find(w => w.id === "session")
+assert.ok(kimiSession, "kimi live payload yields a session window")
+assert.equal(kimiSession.resetAtMs, Date.parse("2026-07-15T07:59:07.479Z"),
+    "5h reset comes from limits[].detail.resetTime")
+assert.equal(kimiSession.periodMs, 300 * 60000, "5h period from window duration")
+assert.equal(kimiSession.label, "5h")
+assert.equal(kimiSession.usagePercent, 40, "used derived from limit - remaining")
+const kimiWeekly = kimiLive.windows.find(w => w.id === "weekly")
+assert.ok(kimiWeekly, "kimi live payload yields a weekly window")
+assert.equal(kimiWeekly.resetAtMs, Date.parse("2026-07-20T09:59:07.479Z"))
+assert.equal(Math.round(kimiWeekly.usagePercent), 21)
+
+// A window outside the 2h-8h band must not be mislabelled as the 5h session.
+const kimiDay = QP.parseKimi({
+    limits: [{
+        window: { duration: 1, timeUnit: "TIME_UNIT_DAY" },
+        detail: { limit: "10", remaining: "10", resetTime: "2026-07-16T00:00:00Z" }
+    }]
+})
+assert.equal(kimiDay.windows[0].periodMs, 1440 * 60000)
+assert.equal(kimiDay.windows[0].label, "1d")
 
 // ── OpenCode account selection ──────────────────────────────────────
 const ocAccounts = {
