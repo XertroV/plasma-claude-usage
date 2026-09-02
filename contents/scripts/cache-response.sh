@@ -24,7 +24,9 @@ resolve_path() {
         p="${HOME}/${p#\$HOME/}"
     elif [[ "$p" == \${HOME}/* ]]; then
         p="${HOME}/${p#\${HOME}/}"
-    elif [[ "$p" == ~/* ]]; then
+    # Quote the tilde: an unquoted ~ in a [[ pattern expands to $HOME, so
+    # every absolute path under the home would match here and get re-prefixed.
+    elif [[ "$p" == '~'/* ]]; then
         p="${HOME}/${p#\~/}"
     fi
     printf '%s' "$p"

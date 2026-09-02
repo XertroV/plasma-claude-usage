@@ -41,4 +41,15 @@ printf '%s' '{"ok":true}' | bash "$SCRIPT" \
 test -f "$HOME/cache/resets/a.json"
 test -f "$HOME/cache/resets/latest/a.json"
 
+# Absolute path under $HOME must not be re-prefixed (doubled-HOME bug):
+# an unquoted ~ in resolve_path's [[ pattern expanded to $HOME, so absolute
+# paths matched the tilde branch and got re-prefixed.
+PAYLOAD_ABS='{"abs":true}'
+printf '%s' "$PAYLOAD_ABS" | bash "$SCRIPT" \
+    "$HOME/cache/resets/abs.json" \
+    "$HOME/cache/resets/latest/abs.json" \
+    "$HOME/cache/resets/events.jsonl" -
+test -f "$HOME/cache/resets/abs.json"
+test ! -d "$HOME/home"
+
 echo "All log-reset.sh tests passed."

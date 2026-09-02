@@ -134,4 +134,30 @@ done
 grep -q 'secret_marker_B023' "$HIST_A" || fail "argv-test hist missing body"
 pass "cache-response argv is path-only (short)"
 
+# --- absolute path under $HOME must not be re-prefixed (doubled-HOME bug) ---
+# An unquoted ~ in resolve_path's [[ pattern expanded to $HOME, so every
+# absolute path under the home matched the tilde branch and got re-prefixed:
+# /home/u/x → $HOME + /home/u/x. Regression: absolute paths write as-is.
+FAKE_HOME="$TMP/home"
+mkdir -p "$FAKE_HOME"
+PAYLOAD_H="$TMP/payload-home.json"
+printf '%s' '{"home":1}' >"$PAYLOAD_H"
+HIST_H="$FAKE_HOME/.cache/plasma-claude-usage/latest/abs.json"
+HOME="$FAKE_HOME" bash "$SCRIPT" "$HIST_H" "-" "$PAYLOAD_H"
+[[ -f "$HIST_H" ]] || fail "absolute path under \$HOME not written (doubled \$HOME?)"
+[[ ! -d "$FAKE_HOME/home" ]] || fail "doubled \$HOME directory was created"
+[[ ! -e "$PAYLOAD_H" ]] || fail "payload should be consumed on success"
+pass "absolute path under \$HOME writes without re-prefixing"
+
+# --- literal \$HOME token and ~/ still expand (idempotent resolve) ---
+PAYLOAD_T="$TMP/payload-token.json"
+printf '%s' '{"token":1}' >"$PAYLOAD_T"
+HOME="$FAKE_HOME" bash "$SCRIPT" "\$HOME/.cache/plasma-claude-usage/latest/token.json" "-" "$PAYLOAD_T"
+[[ -f "$FAKE_HOME/.cache/plasma-claude-usage/latest/token.json" ]] || fail "\$HOME token path not expanded"
+PAYLOAD_T2="$TMP/payload-tilde.json"
+printf '%s' '{"tilde":1}' >"$PAYLOAD_T2"
+HOME="$FAKE_HOME" bash "$SCRIPT" "~/.cache/plasma-claude-usage/latest/tilde.json" "-" "$PAYLOAD_T2"
+[[ -f "$FAKE_HOME/.cache/plasma-claude-usage/latest/tilde.json" ]] || fail "~/ path not expanded"
+pass "\$HOME-token and ~/ paths still expand"
+
 echo "All cache-response tests passed."

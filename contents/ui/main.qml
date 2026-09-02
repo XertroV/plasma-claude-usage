@@ -28,6 +28,9 @@ PlasmoidItem {
     property string loadingCountText: ""
     property var profileList: []
     property int lastSyncedEpoch: -1
+    // Suppress identical consecutive sync-compact diagnostics (epoch bumps 3x
+    // per refresh while the compact row state is unchanged)
+    property string lastSyncCompactLine: ""
     // Mirrored for fullRepresentation / CardsView (sibling ids do not resolve there)
     property int dataEpoch: 0
     property double nowMs: Date.now()
@@ -179,12 +182,16 @@ PlasmoidItem {
                     }
                 }
             }
-            console.log("Claude Usage: sync compact name=", compactName,
-                        "loading=", isLoading, "count=", loadingCountText,
-                        "rows=", quotaRowCount,
-                        "pubWins=", pubWins,
-                        "uiProfiles=", uiList ? uiList.length : 0,
-                        "err=", errorMsg)
+            var line = "Claude Usage: sync compact name=" + compactName
+                       + " loading=" + isLoading + " count=" + loadingCountText
+                       + " rows=" + quotaRowCount
+                       + " pubWins=" + pubWins
+                       + " uiProfiles=" + (uiList ? uiList.length : 0)
+                       + " err=" + errorMsg
+            if (line !== lastSyncCompactLine) {
+                lastSyncCompactLine = line
+                console.log(line)
+            }
         }
     }
 

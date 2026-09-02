@@ -206,6 +206,14 @@ function create(runtime) {
     var attempt = 0
     var launchSequence = 0
     var pendingSequence = 0
+    // Failure backoff: shell-write failures (exit≠0) must not log or retry on
+    // every poll — log on state entry/escalation/recovery only. Timing uses
+    // wall-clock Date.now() deliberately: the injected clock seam is
+    // count-sensitive (3 reads per exchange) and must stay untouched.
+    var failing = false
+    var failStreak = 0
+    var backoffUntilMs = 0
+    var droppedWhileBackoff = 0
 
     function nextPendingPath(settings, pendingTimeMs) {
         pendingSequence = (pendingSequence + 1) % 1000000
@@ -243,6 +251,15 @@ function create(runtime) {
             runtime.log("Claude Usage: response cache ignored exchange without profileId")
             return
         }
+        if (backoffUntilMs > 0 && Date.now() < backoffUntilMs) {
+            droppedWhileBackoff++
+            return
+        }
+        if (droppedWhileBackoff) {
+            runtime.log("Claude Usage: cache write backoff lifted, "
+                        + droppedWhileBackoff + " exchange(s) not cached")
+            droppedWhileBackoff = 0
+        }
         try {
             // Preserve current independent clock ownership/order exactly:
             // history path first, envelope second, pending filename third.
@@ -257,6 +274,26 @@ function create(runtime) {
         }
     }
 
+    // Log once per failure state (entry + escalation after each backoff
+    // window), not per attempt; exponential 5m→30m cap so a broken cache
+    // root costs one log line per ~30m and no shell spawns per poll.
+    function noteWriteFailure(exitCode, stderr) {
+        var s = runtime.settings()
+        var stepMs = s.backoffStepMs > 0 ? s.backoffStepMs : 300000
+        var maxMs = s.backoffMaxMs > 0 ? s.backoffMaxMs : 1800000
+        var now = Date.now()
+        var escalated = failing && now >= backoffUntilMs
+        var firstFailure = !failing
+        failStreak++
+        failing = true
+        var waitMs = Math.min(stepMs * Math.pow(2, failStreak - 1), maxMs)
+        backoffUntilMs = now + waitMs
+        if (firstFailure || escalated)
+            runtime.log("Claude Usage: cache write failed exit=" + exitCode
+                        + " " + String(stderr || "")
+                        + " — backing off " + Math.round(waitMs / 60000) + "m")
+    }
+
     function commandFinished(sourceName, result) {
         runtime.disconnectCommand(sourceName)
         if (sourceName !== inFlightSource) return
@@ -266,9 +303,15 @@ function create(runtime) {
         inFlightSource = ""
         attempt = 0
         var exitCode = result && result.exitCode !== undefined ? result.exitCode : 0
-        if (exitCode)
-            runtime.log("Claude Usage: cache write failed exit=" + exitCode
-                        + " " + String((result && result.stderr) || ""))
+        if (exitCode) {
+            noteWriteFailure(exitCode, (result && result.stderr) || "")
+        } else if (failing) {
+            runtime.log("Claude Usage: cache write recovered after "
+                        + failStreak + " failed command(s)")
+            failing = false
+            failStreak = 0
+            backoffUntilMs = 0
+        }
         drain()
     }
 
