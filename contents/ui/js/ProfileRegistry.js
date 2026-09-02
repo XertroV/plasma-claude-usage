@@ -15,7 +15,8 @@ var LIVE_FIELDS = [
     "loading", "error", "planName", "bankedResets", "windows", "lastUpdate",
     "accessToken", "accountId", "resourceUrl", "opencodeSlot",
     "refreshGeneration", "backoffMultiplier", "lastFetchMs", "authFailCount",
-    "authSuspended", "autoRefreshHoldUntilMs", "lastFailedToken", "credLoadManual"
+    "authSuspended", "autoRefreshHoldUntilMs", "lastFailedToken", "credLoadManual",
+    "loadingSince"
 ]
 
 /** Explicit 12-field public projection consumed by views. */
@@ -49,7 +50,8 @@ var BLANK_LIVE_DEFAULTS = {
     authSuspended: false,
     autoRefreshHoldUntilMs: 0,
     lastFailedToken: "",
-    credLoadManual: false
+    credLoadManual: false,
+    loadingSince: 0
 }
 function cloneObject(src) {
     if (!src || typeof src !== "object")

@@ -57,14 +57,23 @@ Item {
     property string homeDir: ""
     property bool homeReady: false
 
-    // Auth cool-down between auto retries after OAuth/401 failures (B029)
-    readonly property int authRetryHoldMs: 5 * 60 * 1000
+    // Auth cool-down between auto retries after OAuth/401 failures (B029).
+    // 90 min: a persistently-failing profile (expired/rotated/revoked token)
+    // must not re-hit its usage API — nor re-cat credentials — more than once
+    // every 90 min. Manual refresh still lifts the hold (staggerRefreshAll, B029).
+    readonly property int authRetryHoldMs: 90 * 60 * 1000
     // Absolute ceiling for 429-backed refresh interval (B013)
     readonly property int maxBackoffIntervalMs: 60 * 60 * 1000
     // Auto auth failures before suspending usage API until token change or manual (B029)
     readonly property int maxAuthAutoAttempts: 2
     // Max concurrent credential cat processes (B001: parallel OK when keyed by sourceName)
     readonly property int maxCredInflight: 3
+    // Force-terminate a row that has been loading longer than this. credReader /
+    // tokenRefresher are executable DataSources with no timeout of their own, so
+    // a child that never delivers onNewData would pin loading=true forever and
+    // spin main.qml's 400ms compactSyncTimer at 2.5Hz. Comfortably above the 25s
+    // XHR timeout plus a credential read.
+    readonly property int loadingWatchdogMs: 45 * 1000
 
     function allocFetchGen() {
         var g = nextFetchGen
@@ -890,6 +899,76 @@ Item {
         return n
     }
 
+    // ---- Loading watchdog: never let a row stay loading forever (loop fix) ----
+    // credReader / tokenRefresher are executable DataSources with no timeout; a
+    // child that never delivers onNewData pins the row loading=true, which keeps
+    // profilesLoading>0 and spins main.qml's 400ms compactSyncTimer indefinitely.
+    // Drop every pending source for a profile (frees its credential inflight slot
+    // and stops a late reply from resurrecting it once its generation is fenced).
+    function purgePendingMap(ds, profileId) {
+        if (!ds) return
+        var map = ds._pendingBySource || {}
+        var next = {}
+        for (var k in map) {
+            if (!map.hasOwnProperty(k)) continue
+            if (map[k] && map[k].profileId === profileId) {
+                try { ds.disconnectSource(k) } catch (e) {}
+            } else {
+                next[k] = map[k]
+            }
+        }
+        ds._pendingBySource = next
+    }
+
+    function purgePendingForProfile(profileId) {
+        purgePendingMap(credReader, profileId)
+        purgePendingMap(tokenRefresher, profileId)
+    }
+
+    // Force any row loading past loadingWatchdogMs to a timeout terminal: fence
+    // its generation so a late credReader/XHR reply is dropped, free its pending
+    // slot, and clear loading so the compact-sync timer can stop.
+    function reconcileStuckLoading() {
+        if (!profiles || profiles.length === 0) return false
+        var now = Date.now()
+        var changed = false
+        for (var i = 0; i < profiles.length; i++) {
+            var p = profiles[i]
+            if (!p || !p.loading) continue
+            var since = p.loadingSince || 0
+            if (since <= 0) {
+                // Loading with no stamp (pre-existing row / rebuilt on rediscovery):
+                // stamp now so the deadline applies on a later pass, not blindly.
+                applyRegistryResult(Registry.transition({
+                    state: { profiles: profiles },
+                    event: { type: "patch", profileId: p.id,
+                             patch: { loadingSince: now } },
+                    config: registryConfigSnapshot(),
+                    visibility: registryVisibilityAdapter(),
+                    nowMs: nowMs
+                }))
+                continue
+            }
+            if (now - since < loadingWatchdogMs) continue
+            var newGen = allocFetchGen()
+            console.log("Claude Usage: loading watchdog forcing timeout", p.id,
+                        "stuckMs=", now - since, "gen", p.refreshGeneration, "->", newGen)
+            purgePendingForProfile(p.id)
+            applyRegistryResult(Registry.transition({
+                state: { profiles: profiles },
+                event: { type: "patch", profileId: p.id,
+                         patch: { loading: false, loadingSince: 0,
+                                  error: tr("API error") + " (timeout)",
+                                  lastFetchMs: now, refreshGeneration: newGen } },
+                config: registryConfigSnapshot(),
+                visibility: registryVisibilityAdapter(),
+                nowMs: nowMs
+            }))
+            changed = true
+        }
+        return changed
+    }
+
     /**
      * Thin cache port: forward settled exchange to LocalResponseCache.
      */
@@ -919,6 +998,9 @@ Item {
         // Avoid stacking concurrent loads for the same row (B001/B002)
         if (p.loading) return false
         if (!manual && isAutoRefreshHeld(p, Date.now())) return true
+        // Credential port at capacity: bounce without burning a generation or
+        // logging a start — queue rotation retries once a slot frees (B001)
+        if (pendingCredCount() >= maxCredInflight) return false
 
         // Shallow snapshot for the refresh transaction (do not share mutable arrays)
         var snapshot = {}
@@ -1168,6 +1250,10 @@ Item {
                     started[sk] = sp[sk]
             }
             started.refreshGeneration = transition.generation
+            // Stamp entry into loading so reconcileStuckLoading can time out a
+            // credReader/tokenRefresher that never delivers onNewData.
+            if (started.loading)
+                started.loadingSince = Date.now()
             // No expectedGeneration: started *assigns* the generation for this run
             applyRegistryResult(Registry.transition({
                 state: { profiles: profiles },
@@ -1412,13 +1498,16 @@ Item {
             if (p.loading) continue
             // Hard cool-down (auth retry spacing or 429 hold)
             if (isAutoRefreshHeld(p, now)) continue
-            // After first auth fail, next attempt is gated by hold only (~5m), not full provider interval
+            // After an auth fail the next attempt is gated by the ~90m hold
+            // (authRetryHoldMs), set on the failure — not the provider interval.
             if ((p.authFailCount || 0) > 0 && !p.authSuspended) {
                 due.push(p.id)
                 continue
             }
-            // authSuspended: still re-cat on normal interval to detect token rotation (no API if same)
-            var interval = effectiveRefreshIntervalMs(p)
+            // authSuspended: re-cat to detect token rotation (API skipped when the
+            // token is unchanged), but never faster than the auth hold — a failing
+            // profile must not poll/re-cat more than once every 90m (B029).
+            var interval = Math.max(effectiveRefreshIntervalMs(p), authRetryHoldMs)
             if (!p.lastFetchMs || (now - p.lastFetchMs) >= interval)
                 due.push(p.id)
         }
@@ -1694,6 +1783,15 @@ Item {
         running: profiles.length > 0
         repeat: true
         onTriggered: controller.tickWindows()
+    }
+
+    // Reap rows stuck loading past loadingWatchdogMs (see reconcileStuckLoading)
+    Timer {
+        id: loadingWatchdog
+        interval: 10000
+        running: profiles.length > 0
+        repeat: true
+        onTriggered: controller.reconcileStuckLoading()
     }
 
     Timer {

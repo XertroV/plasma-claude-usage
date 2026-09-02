@@ -608,7 +608,8 @@ function discover(opts) {
         authSuspended: true,
         autoRefreshHoldUntilMs: 9999,
         lastFailedToken: "bad",
-        credLoadManual: true
+        credLoadManual: true,
+        loadingSince: 123456
     })
     const cand = makeCandidate({
         id: "codex-default",
